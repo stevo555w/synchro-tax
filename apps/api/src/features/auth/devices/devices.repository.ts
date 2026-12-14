@@ -16,11 +16,11 @@
  * UPDATE user_sessions`) : les deux UPDATE sont **atomiques** dans une
  * seule transaction. Un échec rollback l’ensemble, pas de désynchro.
  *
- * ⚠️ **Aucune agrégation cross-table** (`activeSessionsCount`,
- * `isCurrent`) dans les SELECT de ce repository : les policies RLS de
- * `user_sessions` ne sont pas garanties accessibles depuis ce dépôt.
- * L’agrégation est faite côté service par des requêtes séparées
- * (batchées pour `listForUser`).
+ * ⚠️ `activeSessionsCount` et `isCurrent` ne sont pas calculés dans les
+ * SELECT de ce repository : les policies RLS de `user_sessions` ne sont pas
+ * garanties accessibles depuis ce dépôt. En revanche, la liste récupère le
+ * User-Agent le plus récent par appareil via une sous-requête liée au même
+ * utilisateur; les compteurs restent calculés séparément par le service.
  *
  * Dépend de :
  *   - `apps/api/src/database/sql-repository.ts`
@@ -31,6 +31,7 @@
  *
  * À implémenter :
  *   - `findByIdForUser(ctx, userId, id)`
+ *   - `ensureForLogin(ctx, input)` → appareil reconnu/créé ou limite atteinte
  *   - `listForUser(ctx, userId, { includeRevoked, platform })`
  *   - `countActiveForUser(ctx, userId)` → nombre (limite)
  *   - `create(ctx, input)`
@@ -72,6 +73,7 @@ export interface DeviceRow {
   id: string;
   platform: DevicePlatform;
   label: string | null;
+  userAgent?: string | null;
   appVersion: string | null;
   /** ⚠️ Sensible — ne jamais exposer côté API. */
   pushTokenReference: string | null;
@@ -95,14 +97,49 @@ const SELECT_COLUMNS = `
 `;
 
 /**
+ * Colonnes de liste avec le User-Agent de la session la plus récemment
+ * active associée à l'appareil. Cette donnée est déjà conservée sur les
+ * sessions et n'est pas dupliquée dans `devices`.
+ */
+const LIST_SELECT_COLUMNS = `
+  d.id,
+  d.platform::text         AS platform,
+  d.label,
+  d.app_version            AS "appVersion",
+  d.push_token_reference  AS "pushTokenReference",
+  d.created_at             AS "createdAt",
+  d.last_seen_at           AS "lastSeenAt",
+  d.revoked_at             AS "revokedAt",
+  (
+    SELECT s.user_agent
+      FROM user_sessions s
+     WHERE s.user_id = d.user_id
+       AND s.device_id = d.id
+       AND s.user_agent IS NOT NULL
+     ORDER BY s.last_seen_at DESC, s.created_at DESC
+     LIMIT 1
+  ) AS "userAgent"
+`;
+
+/**
  * Entrée de `create()`. Appelée par `DevicesService.register()`.
  */
 export interface CreateDeviceInput {
+  clientDeviceId?: string | null;
   userId: string;
   platform: DevicePlatform;
   label: string | null;
   appVersion: string | null;
   pushTokenReference: string | null;
+}
+
+export interface LoginDeviceRow extends DeviceRow {
+  created: boolean;
+}
+
+export interface EnsureLoginDeviceInput extends CreateDeviceInput {
+  clientDeviceId: string;
+  activeLimit: number;
 }
 
 /**
@@ -171,23 +208,23 @@ export class DevicesRepository extends SqlRepository {
     userId: string,
     filter: ListDevicesFilter,
   ): Promise<DeviceRow[]> {
-    const where: string[] = ['user_id = $1'];
+    const where: string[] = ['d.user_id = $1'];
     const params: unknown[] = [userId];
 
     if (!filter.includeRevoked) {
-      where.push('revoked_at IS NULL');
+      where.push('d.revoked_at IS NULL');
     }
     if (filter.platform) {
       params.push(filter.platform);
-      where.push(`platform = $${params.length}`);
+      where.push(`d.platform = $${params.length}`);
     }
 
     return this.query<DeviceRow>(
       ctx,
-      `SELECT ${SELECT_COLUMNS}
-         FROM devices
+      `SELECT ${LIST_SELECT_COLUMNS}
+         FROM devices d
         WHERE ${where.join(' AND ')}
-        ORDER BY last_seen_at DESC, created_at DESC`,
+        ORDER BY d.last_seen_at DESC, d.created_at DESC`,
       params,
     );
   }
@@ -214,6 +251,76 @@ export class DevicesRepository extends SqlRepository {
       [userId],
     );
     return Number(rows[0]?.n ?? 0);
+  }
+
+  /**
+   * Reconnaît ou crée l'appareil présenté au login dans une seule
+   * transaction. Cela évite de répéter l'acquisition de connexion et la
+   * configuration RLS pour la recherche, le comptage et l'upsert.
+   *
+   * @returns La ligne de l'appareil, ou `null` si sa création dépasserait
+   *          la limite active.
+   */
+  async ensureForLogin(
+    ctx: TenantContext,
+    input: EnsureLoginDeviceInput,
+  ): Promise<LoginDeviceRow | null> {
+    return this.withTenant(ctx, async (q) => {
+      const { rows: existingRows } = await q.query<LoginDeviceRow>(
+        `WITH existing AS (
+           SELECT id
+             FROM devices
+            WHERE user_id = $1
+              AND client_device_id = $2
+              AND revoked_at IS NULL
+         ),
+         touched AS (
+           UPDATE devices
+              SET last_seen_at = now()
+            WHERE id IN (SELECT id FROM existing)
+              AND (last_seen_at IS NULL
+                   OR last_seen_at < now() - interval '1 minute')
+            RETURNING id
+         )
+         SELECT ${SELECT_COLUMNS}, false AS created
+           FROM devices
+          WHERE id IN (SELECT id FROM existing)`,
+        [input.userId, input.clientDeviceId],
+      );
+      if (existingRows[0]) return existingRows[0];
+
+      const { rows: countRows } = await q.query<{ n: string }>(
+        `SELECT COUNT(*)::text AS n
+           FROM devices
+          WHERE user_id = $1
+            AND revoked_at IS NULL`,
+        [input.userId],
+      );
+      if (Number(countRows[0]?.n ?? 0) >= input.activeLimit) return null;
+
+      const { rows } = await q.query<LoginDeviceRow>(
+        `INSERT INTO devices
+           (user_id, platform, label, app_version, push_token_reference, client_device_id)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (user_id, client_device_id)
+           WHERE client_device_id IS NOT NULL
+         DO UPDATE SET last_seen_at = now()
+         RETURNING ${SELECT_COLUMNS}, (xmax = 0) AS created`,
+        [
+          input.userId,
+          input.platform,
+          input.label,
+          input.appVersion,
+          input.pushTokenReference,
+          input.clientDeviceId,
+        ],
+      );
+      const device = rows[0];
+      if (!device) {
+        throw new Error('devices: INSERT/UPSERT sans RETURNING');
+      }
+      return device;
+    });
   }
 
   /**
@@ -290,8 +397,8 @@ export class DevicesRepository extends SqlRepository {
     const row = await this.queryOne<DeviceRow>(
       ctx,
       `INSERT INTO devices
-         (user_id, platform, label, app_version, push_token_reference)
-       VALUES ($1, $2, $3, $4, $5)
+         (user_id, platform, label, app_version, push_token_reference, client_device_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING ${SELECT_COLUMNS}`,
       [
         input.userId,
@@ -299,6 +406,7 @@ export class DevicesRepository extends SqlRepository {
         input.label,
         input.appVersion,
         input.pushTokenReference,
+        input.clientDeviceId ?? null,
       ],
     );
     if (!row) {
@@ -408,7 +516,8 @@ export class DevicesRepository extends SqlRepository {
       ctx,
       `WITH device_update AS (
          UPDATE devices
-            SET revoked_at = now()
+            SET revoked_at = now(),
+                client_device_id = NULL
           WHERE id = $1
             AND user_id = $2
             AND revoked_at IS NULL
@@ -453,7 +562,8 @@ export class DevicesRepository extends SqlRepository {
       ctx,
       `WITH revoked_devices AS (
          UPDATE devices
-            SET revoked_at = now()
+            SET revoked_at = now(),
+                client_device_id = NULL
           WHERE user_id = $1
             AND revoked_at IS NULL
             AND id <> $2::uuid

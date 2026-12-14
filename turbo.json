@@ -10,7 +10,14 @@
   "ui": "tui",
 
   // Variables d'environnement globales (invalidées à chaque changement)
-  "globalEnv": ["NODE_ENV", "NEXT_PUBLIC_*", "DATABASE_URL", "REDIS_URL", "CI"],
+  "globalEnv": [
+    "NODE_ENV",
+    "NEXT_PUBLIC_*",
+    "DEMO_DATA_ENABLED",
+    "DATABASE_URL",
+    "REDIS_URL",
+    "CI"
+  ],
 
   // Fichiers qui invalident le cache global
   "globalDependencies": ["tsconfig.base.json"],

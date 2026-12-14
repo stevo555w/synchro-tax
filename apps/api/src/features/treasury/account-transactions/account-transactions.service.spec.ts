@@ -1,28 +1,61 @@
 /**
- * Rôle : Tests unitaires du service `account_transactions`. Repository mocké via vi.fn(). Vérifie les règles d'application sans DB : validation, mapping, appel du dépôt avec le bon contexte, propagation des erreurs de contrainte.
+ * Tests unitaires du service `account-transactions`.
  *
- * Dépend de :
- *   - apps/api/src/features/treasury/account-transactions/account-transactions.service.ts
- *
- * Ressources DB touchées : account_transactions
- *
- * À implémenter :
- *   - describe('AccountTransactionsService', () => ...)
- *   - it('appelle repository.findById avec ctx et id')
- *   - it('propage les erreurs de contrainte telles quelles')
- *   - it('ne mute pas le contexte si l\'opération échoue')
- *   - it('valide les DTO avant d\'appeler le repository')
- *
- * À respecter :
- *   - Repository mocké via vi.fn() — aucune connexion DB.
- *   - Un service ne fait jamais de SQL : toute requête passe par le dépôt.
- *   - Coverage minimum 80% des branches.
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Vérifie le contrat DTO des lectures paginées, la délégation tenant-aware et
+ * la conversion uniforme d'un mouvement absent en 404. Le dépôt est simulé;
+ * aucune base de données ni service externe n'est appelée.
  */
-import { describe, it } from 'vitest';
+import { NotFoundException } from '@nestjs/common';
+import { describe, expect, it, vi } from 'vitest';
 
-/** Tests account-transactions.service.spec. */
-describe('account-transactions.service.spec', () => {
-  it.todo('à implémenter selon le rôle ci-dessus');
+import type { TreasuryContext } from '../treasury.types';
+import type { AccountTransactionsRepository } from './account-transactions.repository';
+import { AccountTransactionsService } from './account-transactions.service';
+
+/**
+ * Contexte Treasury minimal simulant une session déjà authentifiée et
+ * rattachée à l'organisation active.
+ */
+const ctx: TreasuryContext = {
+  userId: 'user-id',
+  organizationIds: ['organization-id'],
+  organizationId: 'organization-id',
+};
+
+describe('AccountTransactionsService', () => {
+  it('convertit la page du dépôt en enveloppe DTO partagée', async () => {
+    const rows = [{ id: 'transaction-id', matchStatus: 'unmatched' }];
+    const nextCursor = 'next-cursor';
+    const repo = { list: vi.fn().mockResolvedValue({ rows, nextCursor }) };
+    const service = new AccountTransactionsService(
+      repo as unknown as AccountTransactionsRepository,
+    );
+
+    await expect(service.list(ctx, { limit: 25 })).resolves.toEqual({
+      items: rows,
+      nextCursor,
+    });
+    expect(repo.list).toHaveBeenCalledWith(ctx, { limit: 25 });
+  });
+
+  it('retourne un mouvement trouvé sans modifier le contexte', async () => {
+    const row = { id: 'transaction-id', matchStatus: 'unmatched' };
+    const repo = { findById: vi.fn().mockResolvedValue(row) };
+    const service = new AccountTransactionsService(
+      repo as unknown as AccountTransactionsRepository,
+    );
+    await expect(service.findById(ctx, 'transaction-id')).resolves.toBe(row);
+    expect(repo.findById).toHaveBeenCalledWith(ctx, 'transaction-id');
+    expect(ctx.organizationIds).toEqual(['organization-id']);
+  });
+
+  it('renvoie 404 si le mouvement est absent ou hors périmètre', async () => {
+    const repo = { findById: vi.fn().mockResolvedValue(null) };
+    const service = new AccountTransactionsService(
+      repo as unknown as AccountTransactionsRepository,
+    );
+    await expect(service.findById(ctx, 'missing-id')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
 });

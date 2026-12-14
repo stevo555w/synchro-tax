@@ -26,11 +26,7 @@
  * Migrations d'origine : 0002_identity
  */
 
-import {
-  BadRequestException,
-  ConflictException,
-  NotFoundException,
-} from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { TenantContext } from '../../../database/tenant-context';
@@ -49,6 +45,7 @@ function makeUserRow(overrides: Partial<UserRow> = {}): UserRow {
     fullName: 'Amina Fotso',
     email: 'amina@example.cm',
     emailVerifiedAt: new Date('2026-01-01T00:00:00Z'),
+    avatarUrl: null,
     phoneE164: '+237655000000',
     phoneVerifiedAt: new Date('2026-01-01T00:00:00Z'),
     passwordHash: '$argon2id$...',
@@ -74,8 +71,10 @@ describe('UsersService', () => {
   function makeRepo() {
     return {
       findById: vi.fn(),
+      findAdminById: vi.fn(),
       findByEmail: vi.fn(),
       findByPhone: vi.fn(),
+      listEffectiveRolePermissions: vi.fn(),
       list: vi.fn(),
       update: vi.fn(),
       changeStatus: vi.fn(),
@@ -97,19 +96,27 @@ describe('UsersService', () => {
   describe('findById', () => {
     it('appelle repository.findById avec ctx et id', async () => {
       const row = makeUserRow();
-      repo.findById.mockResolvedValue(row);
+      repo.findAdminById.mockResolvedValue({
+        ...row,
+        platformRoles: ['platform_admin'],
+        organizationRoles: [],
+      });
 
       await service.findById(makeCtx(), 'user-uuid');
 
-      expect(repo.findById).toHaveBeenCalledTimes(1);
-      expect(repo.findById).toHaveBeenCalledWith(
+      expect(repo.findAdminById).toHaveBeenCalledTimes(1);
+      expect(repo.findAdminById).toHaveBeenCalledWith(
         expect.objectContaining({ userId: 'admin-uuid' }),
         'user-uuid',
       );
     });
 
     it('retire password_hash et champs sensibles de la réponse', async () => {
-      repo.findById.mockResolvedValue(makeUserRow());
+      repo.findAdminById.mockResolvedValue({
+        ...makeUserRow(),
+        platformRoles: ['platform_admin'],
+        organizationRoles: [],
+      });
 
       const result = await service.findById(makeCtx(), 'user-uuid');
 
@@ -118,14 +125,115 @@ describe('UsersService', () => {
       expect(result).not.toHaveProperty('lockedUntil');
       expect(result).not.toHaveProperty('identityProvider');
       expect(result).not.toHaveProperty('identitySubject');
+      expect(result.platformRoles).toEqual(['platform_admin']);
     });
 
     it('lance NotFoundException si la ligne est absente', async () => {
-      repo.findById.mockResolvedValue(null);
+      repo.findAdminById.mockResolvedValue(null);
 
       await expect(service.findById(makeCtx(), 'user-uuid')).rejects.toThrow(
         NotFoundException,
       );
+    });
+  });
+
+  describe('list', () => {
+    it('inclut les rôles plateforme et organisation dans la réponse de liste', async () => {
+      const organizationRole = {
+        roleCode: 'org_owner',
+        roleLabel: 'Propriétaire',
+        organizationId: 'organization-uuid',
+        organizationName: 'GUC Services',
+      };
+      repo.list.mockResolvedValue({
+        rows: [
+          {
+            ...makeUserRow(),
+            platformRoles: ['platform_admin'],
+            organizationRoles: [organizationRole],
+          },
+        ],
+        nextCursor: null,
+      });
+
+      const result = await service.list(makeCtx(), { limit: 50 });
+
+      expect(result.items[0]?.platformRoles).toEqual(['platform_admin']);
+      expect(result.items[0]?.organizationRoles).toEqual([organizationRole]);
+      expect(result.items[0]).not.toHaveProperty('passwordHash');
+    });
+  });
+
+  describe('listUserPermissions', () => {
+    it('retourne les permissions décrites avec la provenance du grant organisationnel', async () => {
+      const grantedAt = new Date('2026-03-10T09:30:00.000Z');
+      repo.findById.mockResolvedValue(makeUserRow());
+      repo.listEffectiveRolePermissions.mockResolvedValue([
+        {
+          assignmentId: 'grant-uuid',
+          source: 'organization',
+          roleId: 'role-uuid',
+          roleCode: 'org_owner',
+          roleLabel: 'Propriétaire',
+          membershipId: 'membership-uuid',
+          organizationId: 'organization-uuid',
+          organizationName: 'GUC Services',
+          reason: null,
+          grantedBy: 'grantor-uuid',
+          grantedByFullName: 'Administrateur',
+          grantedAt,
+          periodFrom: '2026-01-01',
+          periodTo: null,
+          validUntil: null,
+          permissions: [
+            {
+              code: 'organization.manage',
+              description: 'Gérer l’organisation',
+            },
+          ],
+        },
+      ]);
+
+      const result = await service.listUserPermissions(makeCtx(), 'user-uuid');
+
+      expect(result.items).toEqual([
+        {
+          assignmentId: 'grant-uuid',
+          source: 'organization',
+          roleId: 'role-uuid',
+          roleCode: 'org_owner',
+          roleLabel: 'Propriétaire',
+          membershipId: 'membership-uuid',
+          organizationId: 'organization-uuid',
+          organizationName: 'GUC Services',
+          reason: null,
+          grantedBy: 'grantor-uuid',
+          grantedByFullName: 'Administrateur',
+          grantedAt: '2026-03-10T09:30:00.000Z',
+          periodFrom: '2026-01-01',
+          periodTo: null,
+          validUntil: null,
+          permissions: [
+            {
+              code: 'organization.manage',
+              description: 'Gérer l’organisation',
+            },
+          ],
+        },
+      ]);
+      expect(repo.listEffectiveRolePermissions).toHaveBeenCalledWith(
+        makeCtx(),
+        'user-uuid',
+      );
+    });
+
+    it('lance NotFoundException si le compte est absent', async () => {
+      repo.findById.mockResolvedValue(null);
+
+      await expect(
+        service.listUserPermissions(makeCtx(), 'missing-user'),
+      ).rejects.toThrow(NotFoundException);
+      expect(repo.listEffectiveRolePermissions).not.toHaveBeenCalled();
     });
   });
 
@@ -142,33 +250,35 @@ describe('UsersService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('refuse un email déjà utilisé par un autre compte (409)', async () => {
-      repo.findById.mockResolvedValue(makeUserRow());
-      repo.findByEmail.mockResolvedValue(makeUserRow({ id: 'other-uuid' }));
+    it('transmet uniquement le profil modifiable au repository', async () => {
+      const current = makeUserRow();
+      const updated = makeUserRow({ fullName: 'Amina N. Fotso', locale: 'en' });
+      repo.findById.mockResolvedValue(current);
+      repo.update.mockResolvedValue(updated);
 
-      await expect(
-        service.update(makeCtx(), 'user-uuid', { email: 'other@example.cm' }),
-      ).rejects.toThrow(ConflictException);
+      const result = await service.update(makeCtx(), 'user-uuid', {
+        fullName: 'Amina N. Fotso',
+        locale: 'en',
+      });
+
+      expect(repo.update).toHaveBeenCalledWith(makeCtx(), 'user-uuid', {
+        fullName: 'Amina N. Fotso',
+        locale: 'en',
+      });
+      expect(result.fullName).toBe('Amina N. Fotso');
+      expect(result.locale).toBe('en');
     });
 
-    it('accepte de conserver son propre email (pas de conflit)', async () => {
+    it('does not perform contact lookups for profile updates', async () => {
       repo.findById.mockResolvedValue(makeUserRow());
       repo.update.mockResolvedValue(makeUserRow());
 
-      await expect(
-        service.update(makeCtx(), 'user-uuid', { email: 'amina@example.cm' }),
-      ).resolves.toBeDefined();
+      await service.update(makeCtx(), 'user-uuid', {
+        fullName: 'Amina N. Fotso',
+      });
 
       expect(repo.findByEmail).not.toHaveBeenCalled();
-    });
-
-    it('refuse un téléphone déjà utilisé (409)', async () => {
-      repo.findById.mockResolvedValue(makeUserRow());
-      repo.findByPhone.mockResolvedValue(makeUserRow({ id: 'other-uuid' }));
-
-      await expect(
-        service.update(makeCtx(), 'user-uuid', { phoneE164: '+237699000000' }),
-      ).rejects.toThrow(ConflictException);
+      expect(repo.findByPhone).not.toHaveBeenCalled();
     });
   });
 

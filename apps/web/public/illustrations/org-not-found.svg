@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 420" fill="none" role="img" aria-label="Organisation introuvable">
+  <defs>
+  
+
+    <!-- Façade principale -->
+    <linearGradient id="frontGrad" x1="160" y1="120" x2="320" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" />
+      <stop offset="1" stop-color="#e2e8f0" />
+    </linearGradient>
+
+    <!-- Pignon droit -->
+    <linearGradient id="sideGrad" x1="320" y1="96" x2="360" y2="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#cbd5e1" />
+      <stop offset="1" stop-color="#94a3b8" />
+    </linearGradient>
+
+    <!-- Toit -->
+    <linearGradient id="roofGrad" x1="160" y1="96" x2="360" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e2e8f0" />
+      <stop offset="1" stop-color="#cbd5e1" />
+    </linearGradient>
+
+    <!-- Ombre portée douce -->
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#475569" flood-opacity="0.12" />
+    </filter>
+  </defs>
+
+  <!-- Carte / Fond général -->
+  <rect width="520" height="420" rx="32" fill="url(#bgGrad)" stroke="#e2e8f0" stroke-width="1.5" />
+
+  <!-- Éléments d'arrière-plan (Blobs & Particules) -->
+  <circle cx="80" cy="110" r="10" fill="#e2e8f0" />
+  <circle cx="440" cy="310" r="14" fill="#e2e8f0" />
+  <circle cx="60" cy="270" r="6" fill="#cbd5e1" />
+  <circle cx="450" cy="180" r="8" fill="#cbd5e1" />
+  
+  <g fill="#cbd5e1" opacity="0.6">
+    <circle cx="110" cy="160" r="3" />
+    <circle cx="130" cy="140" r="2" />
+    <circle cx="400" cy="240" r="3" />
+    <circle cx="420" cy="260" r="2.5" />
+  </g>
+
+  <!-- Ombre au sol du bâtiment -->
+  <ellipse cx="260" cy="350" rx="160" ry="18" fill="#cbd5e1" opacity="0.6" />
+  <ellipse cx="260" cy="350" rx="110" ry="10" fill="#94a3b8" opacity="0.4" />
+
+  <!-- ===== BÂTIMENT PRINCIPAL ===== -->
+  <g filter="url(#shadow)">
+    <!-- Pignon droit -->
+    <path d="M320 120 L360 96 L360 320 L320 340 Z" fill="url(#side)" />
+    <!-- Toit -->
+    <path d="M160 120 L200 96 L360 96 L320 120 Z" fill="url(#roof)" />
+    <!-- Façade -->
+    <rect x="160" y="120" width="160" height="220" rx="6" fill="url(#front)" stroke="#cbd5e1" stroke-width="2" />
+  </g>
+
+  <!-- Fenêtres de la façade (Grille d'entreprise moderne) -->
+  <g fill="#bfdbfe" stroke="#93c5fd" stroke-width="1">
+    <rect x="180" y="145" width="32" height="24" rx="4" />
+    <rect x="228" y="145" width="32" height="24" rx="4" />
+    <rect x="276" y="145" width="32" height="24" rx="4" />
+
+    <rect x="180" y="181" width="32" height="24" rx="4" />
+    <!-- Fenêtre "manquante" / introuvable en pointillés -->
+    <rect x="228" y="181" width="32" height="24" rx="4" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3" />
+    <rect x="276" y="181" width="32" height="24" rx="4" />
+
+    <rect x="180" y="217" width="32" height="24" rx="4" />
+    <rect x="228" y="217" width="32" height="24" rx="4" />
+    <rect x="276" y="217" width="32" height="24" rx="4" />
+  </g>
+
+  <!-- Porte d'entrée vitrée / Storefront -->
+  <rect x="212" y="260" width="64" height="80" rx="4" fill="#bfdbfe" stroke="#64748b" stroke-width="2" />
+  <path d="M244 262 V338" stroke="#64748b" stroke-width="1.5" />
+  <circle cx="236" cy="300" r="2.5" fill="#64748b" />
+  <circle cx="252" cy="300" r="2.5" fill="#64748b" />
+
+  <!-- Antenne Toiture -->
+  <path d="M280 96 V60" stroke="#64748b" stroke-width="3" stroke-linecap="round" />
+  <circle cx="280" cy="54" r="5" fill="#3b82f6" />
+
+  <!-- ===== VÉGÉTATION MINIMALISTE ===== -->
+  <!-- Arbre gauche -->
+  <rect x="118" y="306" width="6" height="34" rx="3" fill="#94a3b8" />
+  <circle cx="121" cy="294" r="22" fill="#cbd5e1" />
+
+  <!-- Arbre droit -->
+  <rect x="396" y="312" width="5" height="28" rx="2.5" fill="#94a3b8" />
+  <circle cx="398" cy="302" r="16" fill="#cbd5e1" />
+
+  <!-- ===== BADGE FLOTTANT "404 / ?" (Loupe & Point d'interrogation) ===== -->
+  <g filter="url(#shadow)">
+    <!-- Cercle de fond du badge -->
+    <circle cx="390" cy="120" r="52" fill="#eff6ff" stroke="#bfdbfe" stroke-width="2.5" />
+    
+    <!-- Loupe -->
+    <!-- Manche -->
+    <path d="M408 138 L424 154" stroke="#3b82f6" stroke-width="8" stroke-linecap="round" />
+    <!-- Anneau -->
+    <circle cx="386" cy="114" r="26" stroke="#3b82f6" stroke-width="5" />
+    
+    <!-- Point d'interrogation stylisé -->
+    <text x="386" y="127" text-anchor="middle" font-family="system-ui, -apple-system, &#39;Segoe UI&#39;, sans-serif" font-size="36" font-weight="800" fill="#2563eb">?</text>
+  </g>
+</svg>

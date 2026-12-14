@@ -1,11 +1,18 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { SessionGuard } from '../../../common/guards/session.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { OutboxEventsService } from './outbox-events.service';
 import type { TenantContext } from '../../../database/tenant-context';
 
 /** Contrôleur outbox_events — permissions vérifiées côté serveur. */
-@Controller('v1/compliance/outbox-events')
+@Controller('compliance/outbox-events')
 @UseGuards(SessionGuard, PermissionsGuard)
 export class OutboxEventsController {
   constructor(private readonly service: OutboxEventsService) {}
@@ -15,7 +22,7 @@ export class OutboxEventsController {
       Number(limit) || 50,
     );
   }
-  @Get(':id') get(@Param('id') id: string) {
+  @Get(':id') get(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.findById({} as unknown as TenantContext, id);
   }
 }

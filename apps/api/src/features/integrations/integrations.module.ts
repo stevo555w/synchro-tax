@@ -52,12 +52,12 @@ import { ConfigModule } from '@nestjs/config';
 import { RouteExecutor } from '../../integrations/route-executor.js';
 
 // ════════════════════════════════════════════════════════════════════════════
-// PHASE 3.8 — TOKENS D'AGRÉGATION (décommenter avec le 1er adaptateur)
+// PHASE 3.8 — TOKENS D'AGRÉGATION
 // ════════════════════════════════════════════════════════════════════════════
-// import {
-//   INTEGRATION_ADAPTERS,
-//   type IntegrationAdapter,
-// } from '../../integrations/integration-adapter.js';
+import {
+  INTEGRATION_ADAPTERS,
+  type IntegrationAdapter,
+} from '../../integrations/integration-adapter.js';
 
 // ════════════════════════════════════════════════════════════════════════════
 // PHASE 3.8 — IMPORTS DES ADAPTATEURS
@@ -74,7 +74,40 @@ import { RouteExecutor } from '../../integrations/route-executor.js';
 // import { SmsGatewayAdapter }        from '../../integrations/sms-gateway/sms-gateway.client.js';
 // import { EmailGatewayAdapter }      from '../../integrations/email-gateway/email-gateway.client.js';
 // import { WhatsappGatewayAdapter }   from '../../integrations/whatsapp-gateway/whatsapp-gateway.client.js';
-// import { FxRatesProviderAdapter }   from '../../integrations/fx-rates-provider/fx-rates-provider.client.js';
+
+// ── MODULE FX (fournit les 3 adaptateurs) ────────────────────────────
+import { FxRatesProviderModule } from '../../integrations/fx-rates-provider/fx-rates-provider.module.js';
+import { EmailGatewayModule } from '../../integrations/email-gateway/email-gateway.module.js';
+import { SmsGatewayModule } from '../../integrations/sms-gateway/sms-gateway.module.js';
+import { EmailWebhookController } from '../../integrations/email-gateway/email-gateway.webhook.controller.js';
+
+// ── ADAPTERS FX (pour le token + le type) ────────────────────────────
+import {
+  BeacAdapter,
+  EcbAdapter,
+  OpenExchangeAdapter,
+} from '../../integrations/fx-rates-provider/fx-rates-provider.client.js';
+
+// ── ADAPTERS EMAIL (pour le token + le type) ────────────────────────
+import {
+  MailgunAdapter,
+  ResendAdapter,
+  SendGridAdapter,
+} from '../../integrations/email-gateway/email-gateway.client.js';
+
+// ── ADAPTERS SMS  ──────────────────────────────────────────────
+import {
+  AfricasTalkingAdapter,
+  OrangeSmsAdapter,
+  TwilioAdapter,
+} from '../../integrations/sms-gateway/sms-gateway.client.js';
+
+// ── SEND EMAIL/SMS SERVICES (existants) ────────────────────────────
+import { EmailGatewayService } from '../../integrations/email-gateway/email-gateway.service.js';
+import { SmsGatewayService } from '../../integrations/sms-gateway/sms-gateway.service.js';
+
+// ── FX SERVICE ───────────────────────────────────────────
+import { FxRatesProviderService } from '../../integrations/fx-rates-provider/fx-rates-provider.service.js';
 
 // ════════════════════════════════════════════════════════════════════════════
 // PHASE 3.6 — IMPORTS CRUD (repositories, services, use-cases)
@@ -133,7 +166,7 @@ import { RouteExecutor } from '../../integrations/route-executor.js';
  *   - `NotificationsModule` → use-case `dispatch-notifications`
  *     (messaging.sms.send / email.send / whatsapp.send)
  *   - `WorkersModule` (Phase 3.7) → `payment-reconciler.worker`,
- *     `notification-dispatcher.worker`, `exchange-rate-sync.worker`
+ *     `notification-dispatcher.worker`, `sync-exchange-rates.worker`
  */
 @Module({
   imports: [
@@ -157,13 +190,19 @@ import { RouteExecutor } from '../../integrations/route-executor.js';
     // MtnMomoModule,
     // OrangeMoneyWebpayModule,
     // CmDgiAtomModule,
-    // SmsGatewayModule,
-    // EmailGatewayModule,
+    SmsGatewayModule,
+    EmailGatewayModule,
     // WhatsappGatewayModule,
-    // FxRatesProviderModule,
+    FxRatesProviderModule,
   ],
 
   controllers: [
+    /**
+     * Le webhook doit vivre dans ce module : `INTEGRATION_ADAPTERS`
+     * est fourni ici et sert à vérifier les signatures SendGrid/Mailgun.
+     */
+    EmailWebhookController,
+
     // ══════════════════════════════════════════════════════════════════════
     // PHASE 3.6 — Controllers CRUD (une fois implémentés)
     // ══════════════════════════════════════════════════════════════════════
@@ -240,7 +279,6 @@ import { RouteExecutor } from '../../integrations/route-executor.js';
     // SmsGatewayAdapter,
     // EmailGatewayAdapter,
     // WhatsappGatewayAdapter,
-    // FxRatesProviderAdapter,
 
     // ══════════════════════════════════════════════════════════════════════
     // PHASE 3.8 — Agrégateur INTEGRATION_ADAPTERS
@@ -305,38 +343,75 @@ import { RouteExecutor } from '../../integrations/route-executor.js';
      * },
      * ```
      */
-    // {
-    //   provide: INTEGRATION_ADAPTERS,
-    //   useFactory: (
-    //     notch: NotchPayAdapter,
-    //     mtn: MtnMomoAdapter,
-    //     orange: OrangeMoneyAdapter,
-    //     dgi: CmDgiAtomAdapter,
-    //     sms: SmsGatewayAdapter,
-    //     email: EmailGatewayAdapter,
-    //     whatsapp: WhatsappGatewayAdapter,
-    //     fx: FxRatesProviderAdapter,
-    //   ): IntegrationAdapter[] => [
-    //     notch,
-    //     mtn,
-    //     orange,
-    //     dgi,
-    //     sms,
-    //     email,
-    //     whatsapp,
-    //     fx,
-    //   ],
-    //   inject: [
-    //     NotchPayAdapter,
-    //     MtnMomoAdapter,
-    //     OrangeMoneyAdapter,
-    //     CmDgiAtomAdapter,
-    //     SmsGatewayAdapter,
-    //     EmailGatewayAdapter,
-    //     WhatsappGatewayAdapter,
-    //     FxRatesProviderAdapter,
-    //   ],
-    // },
+    {
+      provide: INTEGRATION_ADAPTERS,
+      useFactory: (
+        //     notch: NotchPayAdapter,
+        //     mtn: MtnMomoAdapter,
+        //     orange: OrangeMoneyAdapter,
+        //     dgi: CmDgiAtomAdapter,
+        //     sms: SmsGatewayAdapter,
+        //     whatsapp: WhatsappGatewayAdapter,
+
+        // FX
+        ecb: EcbAdapter,
+        oex: OpenExchangeAdapter,
+        beac: BeacAdapter,
+        // Email
+        sendGrid: SendGridAdapter,
+        resend: ResendAdapter,
+        mailgun: MailgunAdapter,
+        // SMS
+        at: AfricasTalkingAdapter,
+        twilio: TwilioAdapter,
+        orangeSms: OrangeSmsAdapter,
+      ): IntegrationAdapter[] => [
+        //     notch,
+        //     mtn,
+        //     orange,
+        //     dgi,
+        //     sms,
+        //     whatsapp,
+        //     fx,
+        ecb,
+        oex,
+        beac,
+        sendGrid,
+        resend,
+        mailgun,
+        at,
+        twilio,
+        orangeSms,
+      ],
+      inject: [
+        //     NotchPayAdapter,
+        //     MtnMomoAdapter,
+        //     OrangeMoneyAdapter,
+        //     CmDgiAtomAdapter,
+        //     SmsGatewayAdapter,
+        //     WhatsappGatewayAdapter,
+        //     FxRatesProviderAdapter,
+        EcbAdapter,
+        OpenExchangeAdapter,
+        BeacAdapter,
+        SendGridAdapter,
+        ResendAdapter,
+        MailgunAdapter,
+        AfricasTalkingAdapter,
+        TwilioAdapter,
+        OrangeSmsAdapter,
+      ],
+    },
+
+    // ── Send services (NOUVEAU) ─────────────────────────────────
+    // ⚠️ Dépendent de RouteExecutor (fourni ci-dessus) → pas de
+    //    circular dependency. Les fichiers vivent dans
+    //    integrations/email-gateway/ et integrations/sms-gateway/
+    //    mais les providers sont enregistrés ICI (seul endroit où
+    //    RouteExecutor est disponible).
+    EmailGatewayService,
+    SmsGatewayService,
+    FxRatesProviderService,
   ],
 
   exports: [
@@ -350,8 +425,8 @@ import { RouteExecutor } from '../../integrations/route-executor.js';
      *
      * **Consommateurs** :
      * - **Phase 3.7 — Workers** (`WorkersModule` à créer) :
-     *   `payment-reconciler.worker.ts`, `notification-dispatcher.worker.ts`,
-     *   `exchange-rate-sync.worker.ts`.
+     *   `payment-reconciler.cron.ts`, `notification-dispatcher.cron.ts`,
+     *   `sync-exchange-rates.cron.ts`.
      * - **Phase 3.6 — Features métier** :
      *   `PaymentsModule` (initiate-payment, reconcile-pending),
      *   `TaxModule` (submit-declaration, check-declaration-status),
@@ -383,6 +458,13 @@ import { RouteExecutor } from '../../integrations/route-executor.js';
      * ```
      */
     RouteExecutor,
+
+    // ⚠️ Export SendEmailService + SendSmsService (NOUVEAU) —
+    //    accessibles à tout module qui importe IntegrationsModule
+    //    (AuthModule, NotificationsModule, BillingModule…)
+    EmailGatewayService,
+    SmsGatewayService,
+    FxRatesProviderService,
   ],
 })
 export class IntegrationsModule {}

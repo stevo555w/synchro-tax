@@ -1,61 +1,203 @@
-/**
- * Rôle : Contrôleur HTTP de `declaration_cases` sous /v1/organizations/:organizationId/declaration-cases. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
- *
- * Dépend de :
- *   - apps/api/src/features/declarations/declaration-cases/declaration-cases.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
- *
- * Ressources DB touchées : declaration_cases
- *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *   - @Delete(':id') delete
- *
- * À respecter :
- *   - Permission lecture : declarations.read · écriture : declarations.prepare.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0007_tax_declarations
- */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-
-import { DeclarationCasesService } from './declaration-cases.service';
-import { SessionGuard } from '../../../common/guards/session.guard';
-import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { z } from 'zod';
+import { CurrentContext } from '../../../common/decorators/current-context.decorator';
+import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
 import { OrganizationGuard } from '../../../common/guards/organization.guard';
+import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { SessionGuard } from '../../../common/guards/session.guard';
+import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
+import { DECLARATIONS_PERMISSIONS } from '../declarations.permissions';
+import {
+  AmendDeclarationSchema,
+  CreateDeclarationCasesSchema,
+  ListDeclarationCasesQuerySchema,
+  UpdateDeclarationCasesSchema,
+} from './declaration-cases.dto';
+import type {
+  AmendDeclarationDto,
+  CreateDeclarationCasesDto,
+  ListDeclarationCasesQuery,
+  UpdateDeclarationCasesDto,
+} from './declaration-cases.dto';
+import { DeclarationCasesService } from './declaration-cases.service';
 
-/**
- * Contrôleur HTTP de `declaration_cases`.
- * Permissions vérifiées côté serveur (jamais l'UI).
- */
+const PrepareSchema = z.object({ calculation_id: z.string().uuid() });
+const NoteSchema = z.object({
+  note: z.string().trim().min(1).max(2000).optional(),
+});
+const ExternalReferenceSchema = z.object({
+  external_reference: z.string().trim().min(1).max(200).optional(),
+});
+const ConfirmationSchema = z.object({
+  external_reference: z.string().trim().min(1).max(200),
+});
+const RejectionSchema = z.object({
+  reason: z.string().trim().min(1).max(2000),
+});
+
 @ApiTags('declarations/declaration-cases')
-@Controller('v1/declarations/declaration-cases')
+@Controller('organizations/:organizationId/declaration-cases')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class DeclarationCasesController {
   constructor(private readonly svc: DeclarationCasesService) {}
 
-  /** Liste paginée. */
   @Get()
-  @ApiOperation({ summary: 'Liste' })
-  async list(@Query('limit') limit?: string) {
-    return this.svc.list({} as never, Number(limit) || 50);
+  @RequirePermission(DECLARATIONS_PERMISSIONS.READ)
+  @ApiOperation({
+    summary: 'Liste les dossiers de déclaration de l’organisation',
+  })
+  list(
+    @CurrentContext() ctx: RequestContext,
+    @Query(new ZodValidationPipe(ListDeclarationCasesQuerySchema))
+    query: ListDeclarationCasesQuery,
+  ) {
+    return this.svc.list(ctx, query);
   }
 
-  /** Détail par ID. */
   @Get(':id')
-  @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
-    return this.svc.findById({} as never, id);
+  @RequirePermission(DECLARATIONS_PERMISSIONS.READ)
+  @ApiOperation({ summary: 'Retourne un dossier de déclaration' })
+  get(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.svc.findById(ctx, id);
+  }
+
+  @Post()
+  @RequirePermission(DECLARATIONS_PERMISSIONS.PREPARE)
+  @ApiOperation({ summary: 'Crée un brouillon de déclaration' })
+  create(
+    @CurrentContext() ctx: RequestContext,
+    @Body(new ZodValidationPipe(CreateDeclarationCasesSchema))
+    dto: CreateDeclarationCasesDto,
+  ) {
+    return this.svc.createDraft(ctx, dto);
+  }
+
+  @Patch(':id')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.PREPARE)
+  @ApiOperation({ summary: 'Modifie un brouillon de déclaration' })
+  update(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(UpdateDeclarationCasesSchema))
+    dto: UpdateDeclarationCasesDto,
+  ) {
+    return this.svc.updateDraft(ctx, id, dto);
+  }
+
+  @Post(':id/prepare')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.PREPARE)
+  prepare(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(PrepareSchema))
+    body: z.infer<typeof PrepareSchema>,
+  ) {
+    return this.svc.prepare(ctx, id, body.calculation_id);
+  }
+
+  @Post(':id/request-review')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.PREPARE)
+  requestReview(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(NoteSchema)) body: z.infer<typeof NoteSchema>,
+  ) {
+    return this.svc.requestReview(ctx, id, body.note);
+  }
+
+  @Post(':id/approve')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.APPROVE)
+  approve(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(NoteSchema)) body: z.infer<typeof NoteSchema>,
+  ) {
+    return this.svc.approve(ctx, id, body.note);
+  }
+
+  @Post(':id/submit')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.SUBMIT)
+  @ApiOperation({ summary: 'Démarre le suivi d’un dépôt manuel' })
+  submit(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    if (
+      !idempotencyKey ||
+      !z.string().uuid().safeParse(idempotencyKey).success
+    ) {
+      throw new BadRequestException(
+        'A UUID Idempotency-Key header is required',
+      );
+    }
+    return this.svc.beginManualSubmission(ctx, id, idempotencyKey);
+  }
+
+  @Post(':id/record-submission')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.SUBMIT)
+  recordSubmission(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(ExternalReferenceSchema))
+    body: z.infer<typeof ExternalReferenceSchema>,
+  ) {
+    return this.svc.recordManualSubmission(ctx, id, body.external_reference);
+  }
+
+  @Post(':id/confirm')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.SUBMIT)
+  @ApiOperation({
+    summary: 'Enregistre une confirmation manuelle avec preuve jointe',
+  })
+  confirm(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(ConfirmationSchema))
+    body: z.infer<typeof ConfirmationSchema>,
+  ) {
+    return this.svc.recordConfirmation(ctx, id, body.external_reference);
+  }
+
+  @Post(':id/reject')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.SUBMIT)
+  reject(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(RejectionSchema))
+    body: z.infer<typeof RejectionSchema>,
+  ) {
+    return this.svc.reject(ctx, id, body.reason);
+  }
+
+  @Post(':id/amend')
+  @RequirePermission(DECLARATIONS_PERMISSIONS.PREPARE)
+  @ApiOperation({
+    summary: 'Crée un brouillon rectificatif pour une déclaration déposée',
+  })
+  amend(
+    @CurrentContext() ctx: RequestContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body(new ZodValidationPipe(AmendDeclarationSchema))
+    body: AmendDeclarationDto,
+  ) {
+    return this.svc.amend(ctx, id, body);
   }
 }

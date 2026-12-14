@@ -1,41 +1,53 @@
-/**
- * Rôle : Schémas Zod de `declaration_cases` : création, modification, liste, filtres. Les CHECK de la base restent la référence — le schéma refuse tôt les entrées invalides. Aligné sur l'OpenAPI généré.
- *
- * Dépend de :
- *   - apps/api/src/features/declarations/declaration-cases/declaration-cases.repository.ts
- *
- * Ressources DB touchées : declaration_cases
- *
- * À implémenter :
- *   - export const CreateDeclarationCasesSchema: z.ZodObject<...>
- *   - export const UpdateDeclarationCasesSchema = CreateDeclarationCasesSchema.partial()
- *   - export const ListDeclarationCasesQuerySchema: z.ZodObject<{ limit?, cursor?, ...filtres }>
- *   - export type CreateDeclarationCasesDto = z.infer<typeof CreateDeclarationCasesSchema>
- *   - export type UpdateDeclarationCasesDto = z.infer<typeof UpdateDeclarationCasesSchema>
- *   - export type ListDeclarationCasesQuery = z.infer<typeof ListDeclarationCasesQuerySchema>
- *
- * À respecter :
- *   - Ne jamais autoriser l'écriture directe de id/organization_id/row_version.
- *   - Types PostgreSQL → Zod : NUMERIC → z.string().regex(/^-?\d+(\.\d+)?$/), timestamptz → z.string().datetime(), daterange → { from: z.string(), to: z.string() }.
- *   - Exporter aussi les types Row depuis le Repository pour cohérence.
- *   - Les champs calculés (created_at, updated_at) sont retirés du Create/Update.
- *
- * Migrations d'origine : 0007_tax_declarations
- */
 import { z } from 'zod';
 
-/** Schéma Zod pour la création d'un DeclarationCases. */
 export const CreateDeclarationCasesSchema = z.object({
-  // TODO: déclarer les champs obligatoires/optionnels
+  reference: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{2,5}-[0-9]{4}-[0-9]{3,6}$/),
+  obligation_id: z.string().uuid(),
+  calculation_id: z.string().uuid().optional().nullable(),
+  fiscal_year_id: z.string().uuid().optional().nullable(),
+  is_sandbox: z.boolean().optional().default(false),
 });
 
-export const UpdateDeclarationCasesSchema =
-  CreateDeclarationCasesSchema.partial();
+export const UpdateDeclarationCasesSchema = z.object({
+  reference: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{2,5}-[0-9]{4}-[0-9]{3,6}$/)
+    .optional(),
+  calculation_id: z.string().uuid().nullable().optional(),
+  fiscal_year_id: z.string().uuid().nullable().optional(),
+  is_sandbox: z.boolean().optional(),
+});
 
-/** Schéma Zod pour la liste paginée. */
+export const AmendDeclarationSchema = z.object({
+  reference: z
+    .string()
+    .trim()
+    .regex(/^[A-Z]{2,5}-[0-9]{4}-[0-9]{3,6}$/),
+  amendment_reason: z.string().trim().min(3).max(2000),
+  fiscal_year_id: z.string().uuid().optional().nullable(),
+});
+
 export const ListDeclarationCasesQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional().default(50),
   cursor: z.string().optional(),
+  status: z
+    .enum([
+      'draft',
+      'prepared',
+      'awaiting_review',
+      'ready',
+      'submitting',
+      'submitted',
+      'accepted',
+      'rejected',
+      'error',
+      'cancelled',
+    ])
+    .optional(),
 });
 
 export type CreateDeclarationCasesDto = z.infer<
@@ -44,6 +56,7 @@ export type CreateDeclarationCasesDto = z.infer<
 export type UpdateDeclarationCasesDto = z.infer<
   typeof UpdateDeclarationCasesSchema
 >;
+export type AmendDeclarationDto = z.infer<typeof AmendDeclarationSchema>;
 export type ListDeclarationCasesQuery = z.infer<
   typeof ListDeclarationCasesQuerySchema
 >;

@@ -6,14 +6,14 @@
 │  ussd-sessions.controller.ts→ UssdSessionUseCase          │
 │  me.controller.ts           → service direct (CRUD)       │
 │  devices.controller.ts      → service direct (CRUD)       │
-│  user-consents.controller.ts→ service direct (CRUD)       │
+│  consents.controller.ts→ service direct (CRUD)       │
 │  mfa-recovery-codes.ctrl.ts → service direct (CRUD)       │
 │  users.controller.ts        → service direct (admin CRUD) │
 └────────────────────────────────────────────────────────────┘
            │
            ▼
 ┌─ Use-cases (orchestration) ──────────────────────────────┐
-│  Login / Register / Logout / VerifyContact                │
+│  Login / Register / Logout / Verify                │
 │  PasswordReset / MfaChallenge / MfaEnroll / UssdSession   │
 └────────────────────────────────────────────────────────────┘
            │
@@ -28,3 +28,16 @@
 ┌─ Repositories (SQL) + Auth transverse ───────────────────┐
 │  PasswordService / SessionTokenService / MfaTotpService   │
 └────────────────────────────────────────────────────────────┘
+
+Pour un compte `pending_verification`, le login crée le challenge et sa
+demande de livraison chiffrée dans une même transaction, puis répond sans
+attendre le fournisseur email/SMS. `AuthVerificationDeliveryCron` réclame les
+livraisons avec `SKIP LOCKED`, applique des reprises avec backoff et efface le
+code chiffré après succès, échec définitif ou expiration.
+
+Après une première vérification de compte ou la création d'un compte OAuth,
+le message de bienvenue est également inscrit dans
+`auth_welcome_email_deliveries`. `AuthWelcomeEmailDeliveryCron` réclame ces
+envois avec `SKIP LOCKED`, résout l'adresse actuellement vérifiée et la langue
+du compte, puis applique des reprises avec backoff. La vérification et le
+callback OAuth n'attendent donc plus le fournisseur d'e-mail pour répondre.

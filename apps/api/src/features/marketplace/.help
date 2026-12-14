@@ -1,0 +1,149 @@
+# Réponse aux 2 questions + suggestions
+
+## Q1 — Migration `0020` : besoin de modification ?
+
+**NON.**
+
+Raison : le nom de table `catalog_items` ne change pas. `metafield_definitions.owner_type` continue de référencer `'catalog_item'`, et `metafield_owner_exists()` continue de faire `WHEN 'catalog_item' THEN 'catalog_items'`. Les deux fonctionnent tels quels. La migration `0020` n'a **aucun** couplage aux colonnes que nous ajoutons (`category_id`, `slug`, `metadata`, etc.).
+
+**Verdict** : `0020` intacte.
+
+---
+
+## Q2 — Trigger galerie : **OUI**, à ajouter dans `0018`
+
+**Design retenu** — un seul trigger `AFTER INSERT/UPDATE/DELETE ON catalog_item_images` qui synchronise `catalog_items.image_url = (URL de la ligne is_primary=true, sinon NULL)`.
+
+**Pas de guard sur `catalog_items.image_url`** — un UPDATE direct reste autorisé (fallback pour le cas "une seule image sans galerie"). Dès qu'une image de galerie change, `image_url` est réaligné sur `is_primary`.
+
+**Pas de trigger "auto-primary"** — l'app choisit explicitement quelle image est primaire (parfois la 2ᵉ uploadée est la meilleure).
+
+**Bloc SQL à insérer à la fin de `0018_commerce_payroll.sql`** (juste après la création de `catalog_item_images`) :
+
+```sql
+-- ═══════════════════════════════════════════════════════════════════════════
+-- MARKETPLACE : sync image_url ← galerie (image primaire)
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Invariant : catalog_items.image_url est une DÉNORMALISATION de l'image
+-- primaire de la galerie (pour affichage rapide dans les listes).
+--   - Galerie a une image is_primary=true → image_url = son url
+--   - Galerie vide ou aucune primaire      → image_url = NULL
+-- Un UPDATE direct de image_url reste autorisé (fallback "image unique
+-- sans galerie"), mais sera écrasé au prochain changement de galerie.
+CREATE OR REPLACE FUNCTION catalog_item_primary_image_sync() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  v_item_id uuid;
+  v_primary_url text;
+BEGIN
+  v_item_id := COALESCE(NEW.catalog_item_id, OLD.catalog_item_id);
+
+  SELECT url INTO v_primary_url
+    FROM catalog_item_images
+   WHERE catalog_item_id = v_item_id AND is_primary
+   LIMIT 1;
+
+  UPDATE catalog_items
+     SET image_url = v_primary_url
+   WHERE id = v_item_id
+     AND image_url IS DISTINCT FROM v_primary_url;
+
+  RETURN COALESCE(NEW, OLD);
+END;
+$$;
+
+CREATE TRIGGER catalog_item_images_sync
+  AFTER INSERT OR UPDATE OR DELETE ON catalog_item_images
+  FOR EACH ROW EXECUTE FUNCTION catalog_item_primary_image_sync();
+
+COMMENT ON TRIGGER catalog_item_images_sync ON catalog_item_images IS
+  'Synchronise catalog_items.image_url avec l''URL de l''image is_primary=true de la galerie (NULL si aucune primaire).';
+```
+
+**Comportement couvert** :
+
+| Scénario | Résultat |
+|---|---|
+| App INSERT un item avec `image_url=A`, galerie vide | `image_url=A` (préservé) |
+| App ajoute `img1 (is_primary=true, url=X)` | `image_url=X` |
+| App ajoute `img2 (is_primary=false, url=Y)` | `image_url=X` (inchangé) |
+| App retire `img1` | `image_url=NULL` (perte de X — l'app doit re-marquer une primaire) |
+| App UPDATE `catalog_items.image_url=Z` directement | `image_url=Z` (autorisé, écrasé au prochain changement galerie) |
+
+**Impact backend** (à documenter dans le futur module) : le service `marketplace`/`catalog-items` qui PATCH `imageUrl` directement reste valide, mais s'il veut utiliser la galerie multi-images, il doit passer par `catalog_item_images` (endpoints à ajouter au catalogue-items controller V2).
+
+**Option plus stricte** (si tu préfères une source unique de vérité) : ajouter un guard `BEFORE UPDATE OF image_url` qui rejette les updates directs (sauf ceux du sync via `pg_trigger_depth() >= 2`). Coût : le service doit transformer tout PATCH `imageUrl` en upsert galerie. **Non recommandé pour V1** — ajoute de la complexité backend pour un cas marginal.
+
+---
+
+## Suggestions sur les 6 points ouverts
+
+### 1. `product_types` seed (28 types)
+
+**OK en l'état.** 28 types couvrent ~80 % des industries cibles. Ajouter/enlever un type = `INSERT`/`UPDATE` sur `product_types` (table de données, pas de schéma) → modifiable en tout temps sans migration. **Ne pas bloquer là-dessus.**
+
+### 2. `sku_normalized`
+
+**Bon choix.** Unicité insensible à la casse = ce que les utilisateurs attendent d'un SKU.
+
+**Impact migration** : le refresh DB échouera si la DB actuelle a des doublons de SKU case-insensitive. En dev (DB fraîche), safe. En prod (jamais, projet pas encore déployé), safe. Documenter dans le README : "`sku_normalized` remplace `sku` dans l'index d'unicité — un doublon `ABC-1`/`abc-1` fera échouer le prochain refresh".
+
+### 3. Associations de définitions d'attributs
+
+- `product_attribute_definitions` contient le catalogue partagé par scope produit.
+- `product_type_attribute_definitions` associe explicitement les définitions aux types du même scope et permet les overrides de caractère obligatoire et d'ordre.
+- `product_type_attribute_definitions` est la source de vérité des associations entre types et définitions.
+- `catalog_item_attribute_values` stocke les valeurs saisies sur les articles, avec isolation par organisation.
+
+Le frontend utilise uniquement les définitions actives associées au type sélectionné.
+
+### 4. Galerie images — trigger
+
+**OUI, ajouté** (code ci-dessus).
+
+### 5. `product_type_suggestions` — structure V1
+
+**Suffisante pour V1.** 3 cas d'usage couverts :
+- Suggestion initiale : `input_text` + `input_images` → `suggested_type_code` + `confidence`
+- Feedback : `accepted=true/false` + `accepted_at`
+- Réentraînement futur : historique complet par org
+
+**Extensions à prévoir en V2** (quand l'IA sera branchée) — pas pour maintenant :
+- `model_version text` (version du modèle qui a fait la suggestion)
+- `batch_job_id uuid` (si suggestions par lot)
+- `user_correction_type_code text` (si l'utilisateur a choisi un type différent — utile pour le RLHF)
+
+Ajouter ces 3 colonnes = ALTER TABLE plus tard, pas de refonte. **Ne pas bloquer.**
+
+### 6. `v_public_catalog_items` — performance
+
+**OK pour V1.** Index `catalog_items_org_date_idx (organization_id, entry_date DESC, id)` — pas adapté (mauvaise colonne de tri), mais les catalogues sont petits (< 10 000 items par org).
+
+**Si perfs dégradent** (marketplace globale > 10 000 items toutes orgs confondues), ajouter dans `0018` (pas une nouvelle migration) :
+
+```sql
+CREATE INDEX catalog_items_public_idx
+  ON catalog_items (organization_id)
+  WHERE is_active;
+```
+
+Mieux : ne pas l'ajouter maintenant (YAGNI). Mesurer avant d'optimiser.
+
+---
+
+## Récap actions avant de passer au backend
+
+| # | Action | Où |
+|---|---|---|
+| 1 | **Ajouter le bloc trigger** (`catalog_item_primary_image_sync` + `catalog_item_images_sync`) | `0018_commerce_payroll.sql` (fin de fichier) |
+| 2 | **Ajouter la note README** : "`sku_normalized` — refresh échouera si doublons case-insensitive préexistants" | `database/README.md` ou équivalent |
+| 3 | **Aucun changement** | `0020_integration_addons` (déjà couvert par `0018`) |
+| 4 | **Aucun changement** | autres suggestions validées telles quelles |
+
+**Ensuite** :
+
+```bash
+pnpm db:refresh   # doit rejouer 0018 → 0024 + triggers → PASS
+```
+
+Puis on enchaîne sur le **backend marketplace** (DTO déjà livré, repository + service + controller + specs à générer). Dis-moi quand le refresh est vert.

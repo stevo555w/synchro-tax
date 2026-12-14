@@ -34,8 +34,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { PlatformRoleGuard } from '../../../common/guards/platform-role.guard';
 import { SessionGuard } from '../../../common/guards/session.guard';
 import { ProblemDetailsFilter } from '../../../common/filters/problem-details.filter';
+import { getOrInitContext } from '../../../common/decorators/current-context.decorator';
 import { PlatformUsersController } from './users.controller';
 import { UsersService } from './users.service';
+import { SessionsService } from '../sessions/sessions.service';
+import { UserConsentsService } from '../consents/consents.service';
+import { DevicesService } from '../devices/devices.service';
+import { MfaFactorsService } from '../mfa-factors/mfa-factors.service';
+import { OAuthListIdentitiesUseCase } from '../use-cases/oauth-list-identities.use-case';
 
 /**
  * Fabrique une app Nest minimale : controller + service mocked.
@@ -47,28 +53,63 @@ async function createTestApp(
   const svc = {
     findById: vi.fn(),
     list: vi.fn(),
+    listUserPermissions: vi.fn(),
     update: vi.fn(),
     changeStatus: vi.fn(),
     anonymize: vi.fn(),
     ...overrides,
   };
+  const sessions = {
+    listForUser: vi.fn(),
+    findSessionForUser: vi.fn(),
+  };
+  const consents = { listConsents: vi.fn() };
+  const devices = { listForUser: vi.fn() };
+  const mfaFactors = { listForUser: vi.fn() };
+  const oauthIdentities = { executeForUser: vi.fn() };
 
   const moduleRef = await Test.createTestingModule({
     controllers: [PlatformUsersController],
-    providers: [{ provide: UsersService, useValue: svc }],
+    providers: [
+      { provide: UsersService, useValue: svc },
+      { provide: SessionsService, useValue: sessions },
+      { provide: UserConsentsService, useValue: consents },
+      { provide: DevicesService, useValue: devices },
+      { provide: MfaFactorsService, useValue: mfaFactors },
+      { provide: OAuthListIdentitiesUseCase, useValue: oauthIdentities },
+    ],
   })
     .overrideGuard(SessionGuard)
-    .useValue({ canActivate: () => true })
+    .useValue({
+      canActivate: (context: {
+        switchToHttp: () => { getRequest: () => import('express').Request };
+      }) => {
+        getOrInitContext(context.switchToHttp().getRequest());
+        return true;
+      },
+    })
     .overrideGuard(PlatformRoleGuard)
     .useValue({ canActivate: () => true })
     .compile();
 
   const app = moduleRef.createNestApplication({ logger: false });
+  app.setGlobalPrefix('v1');
+  app.use(
+    (
+      req: import('express').Request,
+      _res: import('express').Response,
+      next: () => void,
+    ) => {
+      getOrInitContext(req);
+      next();
+    },
+  );
   app.useGlobalFilters(
     new ProblemDetailsFilter(
       { get: () => 'test' } as never,
       {
         getDefaultLocale: () => 'fr',
+        getSupportedLocales: () => ['fr'],
         translateOrNull: () => null,
       } as never,
     ),
@@ -90,6 +131,8 @@ const SAMPLE_USER = {
   createdAt: '2025-01-01T00:00:00.000Z',
   updatedAt: '2026-06-01T00:00:00.000Z',
   anonymizedAt: null,
+  platformRoles: ['platform_admin'],
+  organizationRoles: [],
 };
 
 describe('PlatformUsersController (HTTP)', () => {
@@ -127,6 +170,24 @@ describe('PlatformUsersController (HTTP)', () => {
       .expect(400);
   });
 
+  it('GET / transmet le scope de rôle demandé au service', async () => {
+    const svc = app.get(UsersService);
+    (svc.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+      items: [],
+      nextCursor: null,
+    });
+
+    await request(app.getHttpServer())
+      .get('/v1/platform/users')
+      .query({ roleScopeKind: 'organization' })
+      .expect(200);
+
+    expect(svc.list).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: null }),
+      expect.objectContaining({ roleScopeKind: 'organization' }),
+    );
+  });
+
   // ══════════════════════════════════════════════════════════════════════════
   // GET /:id
   // ══════════════════════════════════════════════════════════════════════════
@@ -140,6 +201,7 @@ describe('PlatformUsersController (HTTP)', () => {
       .expect(200);
 
     expect(res.body.id).toBe(SAMPLE_USER.id);
+    expect(res.body.platformRoles).toEqual(['platform_admin']);
   });
 
   it('GET /:id retourne 404 si introuvable', async () => {
@@ -160,6 +222,119 @@ describe('PlatformUsersController (HTTP)', () => {
 
     expect(res.headers['content-type']).toMatch(/problem\+json/);
     expect(res.body.status).toBe(404);
+  });
+
+  it('GET /:id/permissions retourne les attributions et permissions effectives', async () => {
+    const svc = app.get(UsersService);
+    const permissions = {
+      items: [
+        {
+          assignmentId: 'grant-uuid',
+          source: 'organization',
+          membershipId: 'membership-uuid',
+          permissions: [
+            {
+              code: 'organization.manage',
+              description: 'Gérer l’organisation',
+            },
+          ],
+        },
+      ],
+    };
+    (svc.listUserPermissions as ReturnType<typeof vi.fn>).mockResolvedValue(
+      permissions,
+    );
+
+    const res = await request(app.getHttpServer())
+      .get(`/v1/platform/users/${SAMPLE_USER.id}/permissions`)
+      .expect(200);
+
+    expect(res.body).toEqual(permissions);
+    expect(svc.listUserPermissions).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: null }),
+      SAMPLE_USER.id,
+    );
+  });
+
+  it('GET /:id/sessions liste uniquement le compte demandé', async () => {
+    const sessions = app.get(SessionsService);
+    const session = {
+      id: '22222222-2222-4222-8222-222222222222',
+      isCurrent: false,
+    };
+    (sessions.listForUser as ReturnType<typeof vi.fn>).mockResolvedValue([
+      session,
+    ]);
+
+    const res = await request(app.getHttpServer())
+      .get(`/v1/platform/users/${SAMPLE_USER.id}/sessions`)
+      .expect(200);
+
+    expect(res.body).toEqual([session]);
+    expect(sessions.listForUser).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: null }),
+      SAMPLE_USER.id,
+      { includeRevoked: false },
+      null,
+    );
+  });
+
+  it('GET /:id/sessions/:sessionId renvoie la session ciblée', async () => {
+    const sessions = app.get(SessionsService);
+    const session = {
+      id: '22222222-2222-4222-8222-222222222222',
+      isCurrent: false,
+    };
+    (sessions.findSessionForUser as ReturnType<typeof vi.fn>).mockResolvedValue(
+      session,
+    );
+
+    const res = await request(app.getHttpServer())
+      .get(`/v1/platform/users/${SAMPLE_USER.id}/sessions/${session.id}`)
+      .expect(200);
+
+    expect(res.body).toEqual(session);
+    expect(sessions.findSessionForUser).toHaveBeenCalledWith(
+      expect.anything(),
+      SAMPLE_USER.id,
+      session.id,
+    );
+  });
+
+  it('GET /:id/consents renvoie les consentements du compte', async () => {
+    const consents = app.get(UserConsentsService);
+    (consents.listConsents as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { consent: 'terms_of_use', status: 'up_to_date', history: [] },
+    ]);
+
+    const res = await request(app.getHttpServer())
+      .get(`/v1/platform/users/${SAMPLE_USER.id}/consents`)
+      .expect(200);
+
+    expect(res.body.items).toHaveLength(1);
+    expect(consents.listConsents).toHaveBeenCalledWith(
+      expect.anything(),
+      SAMPLE_USER.id,
+    );
+  });
+
+  it('GET /:id/oauth-identities renvoie un objet contenant items', async () => {
+    const users = app.get(UsersService);
+    const oauthIdentities = app.get(OAuthListIdentitiesUseCase);
+    (users.findById as ReturnType<typeof vi.fn>).mockResolvedValue(SAMPLE_USER);
+    (
+      oauthIdentities.executeForUser as ReturnType<typeof vi.fn>
+    ).mockResolvedValue({ items: [] });
+
+    const res = await request(app.getHttpServer())
+      .get(`/v1/platform/users/${SAMPLE_USER.id}/oauth-identities`)
+      .expect(200);
+
+    expect(res.body).toEqual({ items: [] });
+    expect(oauthIdentities.executeForUser).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: null }),
+      SAMPLE_USER.id,
+    );
   });
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -207,7 +382,7 @@ describe('PlatformUsersController (HTTP)', () => {
 
     const res = await request(app.getHttpServer())
       .patch(`/v1/platform/users/${SAMPLE_USER.id}`)
-      .send({ email: 'other@example.cm' })
+      .send({ fullName: 'Amina F.' })
       .expect(409);
 
     expect(res.body.code).toBe('auth.email_taken');

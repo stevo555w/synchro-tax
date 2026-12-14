@@ -26,12 +26,20 @@
 
 import '@workspace/ui/globals.css';
 import type { ReactNode } from 'react';
+import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
+import { Manrope } from 'next/font/google';
 import { NextIntlClientProvider, hasLocale } from 'next-intl';
 import { getMessages } from 'next-intl/server';
 
 import { routing } from '@/i18n/routing';
 import { AppProviders } from '@/providers/app-providers';
+import { PageNavigationProgress } from '@/components/layout/page-navigation-progress';
+
+const manrope = Manrope({
+  subsets: ['latin'],
+  variable: '--font-manrope',
+});
 
 export default async function LocaleLayout({
   children,
@@ -54,10 +62,15 @@ export default async function LocaleLayout({
   const dir = locale === 'ar' ? 'rtl' : 'ltr';
 
   return (
-    <html lang={locale} dir={dir} suppressHydrationWarning>
+    <html lang={locale} dir={dir} className={manrope.variable} suppressHydrationWarning>
       <body>
         <NextIntlClientProvider locale={locale} messages={messages}>
-          <AppProviders>{children}</AppProviders>
+          <AppProviders initialSession={null}>
+            <Suspense fallback={null}>
+              <PageNavigationProgress />
+            </Suspense>
+            {children}
+          </AppProviders>
         </NextIntlClientProvider>
       </body>
     </html>

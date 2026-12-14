@@ -1,0 +1,5 @@
+import { LoadingState } from '@/components/layout/loading-state';
+
+export default function AdminLoading() {
+  return <LoadingState variant="centered" className="flex-1" />;
+}

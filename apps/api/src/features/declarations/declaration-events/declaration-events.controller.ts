@@ -1,60 +1,46 @@
-/**
- * Rôle : Contrôleur HTTP de `declaration_events` sous /v1/organizations/:organizationId/declaration-events. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
- *
- * Dépend de :
- *   - apps/api/src/features/declarations/declaration-events/declaration-events.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
- *
- * Ressources DB touchées : declaration_events
- *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *
- * À respecter :
- *   - Permission lecture : declarations.read · écriture : declarations.prepare.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0007_tax_declarations
- */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-
-import { DeclarationEventsService } from './declaration-events.service';
-import { SessionGuard } from '../../../common/guards/session.guard';
-import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Param,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { CurrentContext } from '../../../common/decorators/current-context.decorator';
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
+import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
 import { OrganizationGuard } from '../../../common/guards/organization.guard';
+import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { SessionGuard } from '../../../common/guards/session.guard';
+import { DECLARATIONS_PERMISSIONS } from '../declarations.permissions';
+import { ListDeclarationEventsQuerySchema } from './declaration-events.dto';
+import type { ListDeclarationEventsQuery } from './declaration-events.dto';
+import { DeclarationEventsService } from './declaration-events.service';
+import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
 
-/**
- * Contrôleur HTTP de `declaration_events`.
- * Permissions vérifiées côté serveur (jamais l'UI).
- */
 @ApiTags('declarations/declaration-events')
-@Controller('v1/declarations/declaration-events')
+@Controller('organizations/:organizationId/declaration-events')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class DeclarationEventsController {
   constructor(private readonly svc: DeclarationEventsService) {}
 
-  /** Liste paginée. */
   @Get()
-  @ApiOperation({ summary: 'Liste' })
-  async list(@Query('limit') limit?: string) {
-    return this.svc.list({} as never, Number(limit) || 50);
+  @RequirePermission(DECLARATIONS_PERMISSIONS.READ)
+  @ApiOperation({ summary: 'Historique d’un dossier de déclaration' })
+  list(
+    @CurrentContext() ctx: RequestContext,
+    @Query(new ZodValidationPipe(ListDeclarationEventsQuerySchema))
+    query: ListDeclarationEventsQuery,
+  ) {
+    return this.svc.list(ctx, query.caseId, query.limit);
   }
 
-  /** Détail par ID. */
   @Get(':id')
-  @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
-    return this.svc.findById({} as never, id);
+  @RequirePermission(DECLARATIONS_PERMISSIONS.READ)
+  get(@CurrentContext() ctx: RequestContext, @Param('id') id: string) {
+    if (!/^[1-9][0-9]*$/.test(id))
+      throw new BadRequestException('Event id must be a positive integer');
+    return this.svc.findById(ctx, id);
   }
 }

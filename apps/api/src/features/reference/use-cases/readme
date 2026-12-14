@@ -1,0 +1,87 @@
+Cron @ 6h UTC
+  → SyncExchangeRatesWorker
+    → SyncExchangeRatesUseCase.execute({})
+      │
+      ├─ [1] Vérifie XAF activée (config error 500 si absent)
+      │
+      ├─ [2] RouteExecutor.execute(skipSubscriptionCheck: true)
+      │     → EcbAdapter → HTTP GET ECB XML
+      │     → Retourne providerReference = JSON(FetchedRate[])
+      │     → Ex : [{ base: 'EUR', quote: 'USD', ... },
+      │             { base: 'EUR', quote: 'JPY', ... },
+      │             { base: 'EUR', quote: 'GBP', ... }, ...]
+      │
+      ├─ [3] Échec global ? → audit + return vide
+      │
+      ├─ [4] Parse providerReference (JSON)
+      │
+      ├─ [5] ⭐ ensureCurrencies(ctx, fetchedRates)
+      │     │
+      │     ├─ Extrait codes uniques : {EUR, USD, JPY, GBP, ...}
+      │     │  (regex /^[A-Z]{3}$/ — filtre codes invalides)
+      │     │
+      │     └─ Pour chaque code :
+      │        ├─ SELECT ... WHERE code ILIKE $1  (casse-insensible)
+      │        │   → si trouvé : skip
+      │        │   → si absent :
+      │        │      INSERT (code, name=code, minor_unit=guess, is_enabled=false)
+      │        │      ON CONFLICT DO NOTHING  (idempotent)
+      │        │
+      │        └─ try/catch par code : un échec n'interrompt pas les autres
+      │
+      ├─ [6] Pour chaque rate : rates.insert() (ON CONFLICT DO NOTHING)
+      │     → null = skip (déjà présent) → skipped++
+      │     → row = insert → inserted++
+      │
+      └─ [7] Audit best-effort (reference.exchange_rates_synced)
+
+
+1. Réponses aux 4 questions
+Q1 — Rôle actuel de chaque fichier fx-rates-provider/
+Fichier	Rôle	Statut
+fx-rates-provider.client.ts	Client HTTP bas niveau. Ne fait PAS de mapping, PAS d'insertion DB. Expose fetchRates(input) qui retourne le body brut (XML/JSON) + HTTP status	À générer (étape 4)
+fx-rates-provider.mapper.ts	Pure functions : mapEcbXml(xml), mapOpenExchangeJson(json) → FetchedRate[]. Aucune I/O, testable isolément	✅ Déjà généré
+fx-rates-provider.module.ts	Wiring NestJS. Enregistre EcbAdapter, OpenExchangeAdapter (V2), BeacAdapter (V2) dans INTEGRATION_ADAPTERS	À générer (étape 5)
+fx-rates-provider.spec.ts	Tests unitaires mapper + client (HTTP mocké)	À générer (étape 6)
+Q2 — Où dans le sync on appelle RouteExecutor ?
+
+Toujours via le use case, jamais directement depuis le worker :
+text
+
+Cron 6h UTC
+  → SyncExchangeRatesWorker (@Cron)          [déclencheur pur]
+    → SyncExchangeRatesUseCase.execute()      [orchestrateur]
+      → RouteExecutor.execute({                [exécuteur système]
+          capability: 'fx.rates.fetch',
+          organizationId: SYSTEM_ORG_ID,
+          skipSubscriptionCheck: true,  ← AJOUT
+        })
+        → charge integration_routes, integration_connections, ...
+        → résout EcbAdapter via INTEGRATION_ADAPTERS
+        → EcbAdapter.collect()
+          → EcbClient.fetchRates() (HTTP GET ECB XML)
+          → mapEcbXml(xml) → FetchedRate[]
+          → retourne { status: 'confirmed', providerReference: '<JSON>' }
+        → log integration_exchanges, update integration_health
+      → parse providerReference → insert rates + create currencies
+
+Q3 — Utiliser adapter + RouteExecutor ?
+
+OUI, c'est indispensable. RouteExecutor est le point d'entrée unique de toute intégration sortante (user-initiated OU system-initiated). Il fournit :
+
+    Circuit breaker par capacité (integration_health)
+
+    Retry avec backoff (integration_capabilities.max_retries)
+
+    Journal d'audit (integration_exchanges, append-only)
+
+    Résolution provider config (base URL, secret ref, environment)
+
+    Sélection d'adaptateur par integration_routes.priority
+
+Un worker qui appelle l'adaptateur ou le client HTTP en direct contourne TOUT cela. Non acceptable.
+Q4 — Le worker appelle le use case directement sans passer par la config provider : normal ?
+
+NON, c'est exactement le bug actuel (dans la version pastée). Le problème n'est pas le worker → use case (c'est correct), c'est que RouteExecutor.execute() exige une souscription qu'un appel système ne peut jamais satisfaire. Donc le sync renvoie no_subscription en boucle.
+
+Fix : ajouter skipSubscriptionCheck: true à RouteExecutor.ExecuteInput, réservé aux appels système (jamais depuis un contrôleur). Le worker continue de passer par le use case → RouteExecutor, mais RouteExecutor ne vérifie plus la souscription → charge toutes les routes plateforme (organization_id IS NULL) → trouve l'adaptateur → fetch.

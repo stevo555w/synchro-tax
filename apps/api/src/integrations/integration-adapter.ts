@@ -6,7 +6,7 @@
  * `RouteExecutor` et par les adaptateurs (Phase 3.8).
  *
  * Dépend de :
- *   - `@nestjs/common` (token `Symbol`, types `Type`)
+ *   - `../common/secrets/secret-resolver.js` (contrat commun Vault)
  *
  * Ressources DB touchées : AUCUNE directement. Les adaptateurs lisent
  *   leur configuration dans `integration_connections` (via
@@ -22,8 +22,9 @@
  *     (paiement, transmission fiscale, SMS). `status()` est en lecture.
  *   - `verifySignature()` DOIT être **constant-time** (`crypto.timingSafeEqual`)
  *     pour résister aux timing attacks — jamais `===` sur des secrets.
- *   - Les secrets (API keys, HMAC secrets) sont lus **dans le vault** via
- *     `connection.secretReference`, jamais passés en clair à l'adaptateur.
+ *   - Les secrets (API keys, HMAC secrets) sont lus dans Supabase Vault par
+ *     le service commun `SecretVaultService`. Les adaptateurs reçoivent
+ *     uniquement la référence opaque.
  *   - `capabilities` déclare les codes supportés par l'adaptateur — le
  *     `RouteExecutor` refuse d'appeler un adaptateur qui ne déclare pas
  *     la capacité demandée.
@@ -57,21 +58,6 @@
  * ```
  */
 export const INTEGRATION_ADAPTERS = Symbol('INTEGRATION_ADAPTERS');
-
-/**
- * Token d'injection du **résolveur de secrets**. Implémenté en Phase 3.8
- * (Supabase Vault / Doppler / AWS Secrets Manager).
- *
- * Interface :
- * ```typescript
- * interface SecretResolver {
- *   resolve(reference: string): Promise<string>;
- * }
- * ```
- */
-export const INTEGRATION_SECRET_RESOLVER = Symbol(
-  'INTEGRATION_SECRET_RESOLVER',
-);
 
 // ════════════════════════════════════════════════════════════════════════════
 // TYPES — CAPACITÉS
@@ -118,9 +104,10 @@ export interface IntegrationCapability {
  * Informations de connexion transmises à l'adaptateur (extraites de
  * `integration_connections` par `RouteExecutor`).
  *
- * ⚠️ **Aucun secret n'est inclus** — `secretReference` est le **nom** du
- * secret dans le vault. L'adaptateur appelle
- * `SecretResolver.resolve(secretReference)` pour l'obtenir.
+ * ⚠️ **Aucun secret n'est inclus** — `secretReference` est une référence
+ * opaque `vault://<uuid>`. L'adaptateur appelle
+ * `SecretResolver.resolve(secretReference)` pour obtenir la valeur depuis
+ * Supabase Vault au moment de l'opération.
  */
 export interface IntegrationConnectionInfo {
   /** UUID de `integration_connections.id`. */
@@ -131,10 +118,8 @@ export interface IntegrationConnectionInfo {
   readonly environment: 'sandbox' | 'production';
   /** URL de base de l'API distante (ex. `https://api.notchpay.co/v1`). */
   readonly baseUrl: string | null;
-  /** Référence du secret (nom dans le vault). Jamais la valeur. */
+  /** Référence opaque `vault://<uuid>`. Jamais la valeur du secret. */
   readonly secretReference: string | null;
-  /** Organisation propriétaire (NULL = plateforme). */
-  readonly organizationId: string | null;
   /** Vrai si l'accès à l'API distante a été confirmé (contrat, documentation). */
   readonly accessConfirmed: boolean;
 }

@@ -1,90 +1,387 @@
 /**
- * Rôle : Dépôt SQL de la table `document_links` (feature documents). Seul point d'accès à la table depuis l'API. Toutes les requêtes passent par TenantContextRunner pour que la RLS isole les données entre organisations. Colonnes protégées en écriture : id, organization_id, created_at, created_by, row_version. Retourne des rows typés (jamais de SELECT * non filtré).
+ * Rôle : dépôt SQL de `document_links`; assure le filtrage tenant, les
+ * rattachements polymorphes et les suppressions physiques de liens (le
+ * document lui-même reste conservé).
+ *
+ * Contraintes SQL :
+ *   - FK composites sur le document et les cibles, toutes tenant-scopées;
+ *   - `document_links_exactly_one_target` impose une cible;
+ *   - index uniques partiels par cible rendent une répétition concurrente
+ *     détectable en `23505`;
+ *   - `document_links_guard` refuse un document supprimé ou infecté;
+ *   - les opérations SQL restent paramétrées, sauf identifiants de colonne
+ *     choisis exclusivement dans la constante locale exhaustive.
  *
  * Dépend de :
- *   - apps/api/src/database/sql-repository.ts
- *   - apps/api/src/database/tenant-context.ts
+ *   - `SqlRepository`, `TenantContextRunner`, helpers keyset;
+ *   - DTO discriminé de `document-links.dto.ts`.
  *
- * Ressources DB touchées : document_links
+ * Ressources DB touchées : `document_links`, lecture jointe de `documents`.
+ * Migration d'origine : `0008_payments_links`; garde `0010_guards_views`.
  *
- * À implémenter :
- *   - findById(ctx: TenantContext, id: string): Promise<DocumentLinksRow | null>
- *   - list(ctx: TenantContext, limit = 50, cursor?: string): Promise<{rows: DocumentLinksRow[], nextCursor: string | null}>
- *   - create(ctx: TenantContext, dto: CreateDocumentLinksDto): Promise<DocumentLinksRow>
- *   - update(ctx: TenantContext, id: string, dto: UpdateDocumentLinksDto, rowVersion: number): Promise<DocumentLinksRow>
- *   - delete(ctx: TenantContext, id: string): Promise<void>
- *
- * À respecter :
- *   - SELECT/INSERT/UPDATE/DELETE toujours paramétrés ($1, $2) — jamais d'interpolation.
- *   - Verrou optimiste : UPDATE ... WHERE id = $1 AND row_version = $2, échec → 409.
- *   - RLS appliquée par la base — set_config('app.organization_ids') fait par TenantContextRunner.
- *   - Pagination par curseur (clé composite created_at DESC, id) — pas OFFSET.
- *   - Mappe les codes SQLSTATE via pgErrorToHttp() — jamais de message PG brut remonté.
- *
- * Migrations d'origine : 0008_payments_links
+ * @module features/documents/document-links/document-links.repository
  */
-import { Injectable } from '@nestjs/common';
 
+import { BadRequestException, Injectable } from '@nestjs/common';
+
+import { decodeCursor, encodeCursor } from '../../../common/pagination/cursor';
 import { SqlRepository } from '../../../database/sql-repository';
-import { TenantContextRunner } from '../../../database/tenant-context';
 import type { TenantContext } from '../../../database/tenant-context';
+import { TenantContextRunner } from '../../../database/tenant-context';
+import type {
+  DocumentLinkTarget,
+  ListDocumentLinksQuery,
+} from './document-links.dto';
+import { DocumentLinkTargetSchema } from './document-links.dto';
 
-/** Row typé de la table document_links. */
+/** Projection du rattachement avec juste assez de détails UI sur la pièce. */
 export interface DocumentLinksRow {
   id: string;
   organization_id: string;
-  created_at: string;
-  updated_at: string;
-  row_version: number;
-  // TODO: colonnes métier
+  document_id: string;
+  accounting_entry_id: string | null;
+  invoice_id: string | null;
+  declaration_case_id: string | null;
+  payment_attempt_id: string | null;
+  organization_profile: boolean;
+  linked_by: string;
+  linked_at: Date;
+  document_filename: string;
+  document_mime_type: string;
+  document_scan_status: 'pending' | 'clean' | 'infected' | 'failed';
+}
+
+/** Page keyset des liens d'une cible. */
+export interface DocumentLinksPage {
+  items: DocumentLinksRow[];
+  nextCursor: string | null;
+}
+
+/** Pagination d'une liste de liens rattachés directement à un document. */
+export interface ListDocumentLinksByDocumentQuery {
+  limit: number;
+  cursor?: string;
+}
+
+/** Cible déjà normalisée en colonnes SQL. */
+export interface DocumentLinkTargetColumns {
+  targetType: DocumentLinkTarget['targetType'];
+  targetId?: string;
+}
+
+/** Colonne SQL pour un target type autorisé par le DTO, jamais user-defined. */
+const TARGET_COLUMN: Partial<Record<DocumentLinkTarget['targetType'], string>> =
+  {
+    accounting_entry: 'accounting_entry_id',
+    invoice: 'invoice_id',
+    declaration_case: 'declaration_case_id',
+    payment_attempt: 'payment_attempt_id',
+  };
+
+/** Colonnes explicites de la projection utilisée par les handlers. */
+const LINK_COLUMNS = `
+  l.id, l.organization_id, l.document_id, l.accounting_entry_id,
+  l.invoice_id, l.declaration_case_id, l.payment_attempt_id,
+  l.organization_profile, l.linked_by, l.linked_at,
+  d.original_filename AS document_filename,
+  d.mime_type AS document_mime_type,
+  d.scan_status AS document_scan_status
+`;
+
+/**
+ * Transforme une cible typée en nom de colonne statique et valeur SQL.
+ *
+ * @param target Cible issue du schéma discriminé.
+ * @returns Colonne et valeur à utiliser dans une requête paramétrée.
+ * @throws BadRequestException si l'identifiant requis manque.
+ */
+function targetPredicate(target: DocumentLinkTargetColumns): {
+  sql: string;
+  value?: string;
+} {
+  if (target.targetType === 'organization_profile') {
+    return { sql: 'l.organization_profile = true' };
+  }
+  const column = TARGET_COLUMN[target.targetType];
+  if (!column || !target.targetId) {
+    throw new BadRequestException('La cible du rattachement est invalide.');
+  }
+  return { sql: `l.${column} = $1`, value: target.targetId };
 }
 
 /**
- * Dépôt SQL de la table `document_links`.
- * Les requêtes utilisent les helpers de SqlRepository et son runner RLS.
+ * Dépôt SQL des rattachements documentaires.
  */
 @Injectable()
 export class DocumentLinksRepository extends SqlRepository {
   /**
-   * Injecte le runner transactionnel partagé par le module base de données.
+   * Injecte le runner RLS partagé.
    *
-   * @param runner Exécuteur utilisant le pool PostgreSQL Nest partagé
+   * @param runner Runner de requêtes PostgreSQL.
    */
   constructor(runner: TenantContextRunner) {
     super(runner);
   }
 
   /**
-   * Cherche une ligne par identifiant.
+   * Recherche un rattachement sous son document.
    *
-   * @param ctx Contexte tenant (RLS)
-   * @param id UUID de la ligne
-   * @returns La ligne trouvée, ou null
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID du document parent.
+   * @param linkId UUID du lien.
+   * @returns Lien actif du document ou `null`.
    */
   async findById(
     ctx: TenantContext,
-    id: string,
+    documentId: string,
+    linkId: string,
   ): Promise<DocumentLinksRow | null> {
     return this.queryOne<DocumentLinksRow>(
       ctx,
-      'SELECT * FROM document_links WHERE id = $1',
-      [id],
+      `SELECT ${LINK_COLUMNS}
+         FROM document_links l
+         JOIN documents d
+           ON d.id = l.document_id
+          AND d.organization_id = l.organization_id
+        WHERE l.document_id = $1
+          AND l.id = $2
+          AND d.deleted_at IS NULL`,
+      [documentId, linkId],
     );
   }
 
   /**
-   * Liste paginée.
+   * Recherche le lien exact pour idempotence fonctionnelle.
    *
-   * @param ctx Contexte tenant
-   * @param limit Nombre max (défaut 50, max 200)
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID de la pièce.
+   * @param target Cible normalisée.
+   * @returns Lien existant ou `null`.
    */
-  async list(ctx: TenantContext, limit = 50): Promise<DocumentLinksRow[]> {
-    return this.query<DocumentLinksRow>(
+  async findByTarget(
+    ctx: TenantContext,
+    documentId: string,
+    target: DocumentLinkTarget,
+  ): Promise<DocumentLinksRow | null> {
+    const predicate = targetPredicate(target);
+    const values: unknown[] = [documentId];
+    let targetFilter = predicate.sql;
+    if (predicate.value) {
+      values.push(predicate.value);
+      targetFilter = targetFilter.replace('$1', `$${values.length}`);
+    }
+    return this.queryOne<DocumentLinksRow>(
       ctx,
-      'SELECT * FROM document_links ORDER BY created_at DESC, id DESC LIMIT $1',
-      [Math.min(Math.max(limit, 1), 200)],
+      `SELECT ${LINK_COLUMNS}
+         FROM document_links l
+         JOIN documents d
+           ON d.id = l.document_id
+          AND d.organization_id = l.organization_id
+        WHERE l.document_id = $1
+          AND ${targetFilter}
+          AND d.deleted_at IS NULL
+        LIMIT 1`,
+      values,
     );
   }
 
-  // TODO: create/update/delete selon caps de la feature
+  /**
+   * Liste et pagine les pièces actuellement rattachées à une seule cible.
+   *
+   * @param ctx Contexte utilisateur/RLS.
+   * @param query Cible, limite et curseur validés.
+   * @returns Page triée par `linked_at DESC, id DESC`.
+   * @throws BadRequestException si le curseur contient une date invalide.
+   */
+  async list(
+    ctx: TenantContext,
+    query: ListDocumentLinksQuery,
+  ): Promise<DocumentLinksPage> {
+    const target = DocumentLinkTargetSchema.parse({
+      targetType: query.targetType,
+      ...(query.targetId ? { targetId: query.targetId } : {}),
+    });
+    const predicate = targetPredicate(target);
+    const values: unknown[] = [];
+    let targetFilter = predicate.sql;
+    if (predicate.value) {
+      values.push(predicate.value);
+      targetFilter = targetFilter.replace('$1', `$${values.length}`);
+    }
+    const filters = [targetFilter, 'd.deleted_at IS NULL'];
+
+    if (query.cursor) {
+      const cursor = decodeCursor(query.cursor);
+      if (
+        !Number.isFinite(Date.parse(cursor.createdAt)) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          cursor.id,
+        )
+      ) {
+        throw new BadRequestException('Curseur de rattachement invalide.');
+      }
+      values.push(cursor.createdAt, cursor.id);
+      filters.push(
+        `(l.linked_at, l.id) < ($${values.length - 1}, $${values.length})`,
+      );
+    }
+
+    values.push(query.limit + 1);
+    const rows = await this.query<DocumentLinksRow>(
+      ctx,
+      `SELECT ${LINK_COLUMNS}
+         FROM document_links l
+         JOIN documents d
+           ON d.id = l.document_id
+          AND d.organization_id = l.organization_id
+        WHERE ${filters.join(' AND ')}
+        ORDER BY l.linked_at DESC, l.id DESC
+        LIMIT $${values.length}`,
+      values,
+    );
+    const hasMore = rows.length > query.limit;
+    const items = hasMore ? rows.slice(0, query.limit) : rows;
+    const last = items.at(-1);
+    return {
+      items,
+      nextCursor:
+        hasMore && last
+          ? encodeCursor({ createdAt: last.linked_at, id: last.id })
+          : null,
+    };
+  }
+
+  /**
+   * Liste tous les rattachements d'une pièce, indépendamment de leur cible.
+   *
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID du document parent.
+   * @param query Pagination keyset.
+   * @returns Page des liens actifs avec curseur suivant.
+   */
+  async listByDocument(
+    ctx: TenantContext,
+    documentId: string,
+    query: ListDocumentLinksByDocumentQuery,
+  ): Promise<DocumentLinksPage> {
+    const values: unknown[] = [documentId];
+    const filters = ['l.document_id = $1', 'd.deleted_at IS NULL'];
+    const cursorClause = query.cursor ? decodeCursor(query.cursor) : undefined;
+    if (cursorClause) {
+      if (
+        !Number.isFinite(Date.parse(cursorClause.createdAt)) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+          cursorClause.id,
+        )
+      ) {
+        throw new BadRequestException('Curseur de rattachement invalide.');
+      }
+      values.push(cursorClause.createdAt, cursorClause.id);
+      filters.push(
+        `(l.linked_at, l.id) < ($${values.length - 1}, $${values.length})`,
+      );
+    }
+    values.push(query.limit + 1);
+    const rows = await this.query<DocumentLinksRow>(
+      ctx,
+      `SELECT ${LINK_COLUMNS}
+         FROM document_links l
+         JOIN documents d
+           ON d.id = l.document_id
+          AND d.organization_id = l.organization_id
+        WHERE ${filters.join(' AND ')}
+        ORDER BY l.linked_at DESC, l.id DESC
+        LIMIT $${values.length}`,
+      values,
+    );
+    const hasMore = rows.length > query.limit;
+    const items = hasMore ? rows.slice(0, query.limit) : rows;
+    const last = items.at(-1);
+    return {
+      items,
+      nextCursor:
+        hasMore && last
+          ? encodeCursor({ createdAt: last.linked_at, id: last.id })
+          : null,
+    };
+  }
+
+  /**
+   * Crée un lien en laissant les contraintes SQL arbitrer la cohérence des FK.
+   *
+   * @param ctx Contexte utilisateur/RLS.
+   * @param organizationId Tenant fourni par le RequestContext.
+   * @param documentId UUID du document.
+   * @param linkedBy UUID de l'utilisateur courant.
+   * @param target Cible discriminée.
+   * @returns Lien créé et nom/MIME du document.
+   */
+  async create(
+    ctx: TenantContext,
+    organizationId: string,
+    documentId: string,
+    linkedBy: string,
+    target: DocumentLinkTarget,
+  ): Promise<DocumentLinksRow> {
+    const commonColumns = ['organization_id', 'document_id', 'linked_by'];
+    const values: unknown[] = [organizationId, documentId, linkedBy];
+    const targetColumns: string[] = [];
+    if (target.targetType === 'organization_profile') {
+      targetColumns.push('organization_profile');
+      values.push(true);
+    } else {
+      const column = TARGET_COLUMN[target.targetType];
+      if (!column || !target.targetId) {
+        throw new BadRequestException('La cible du rattachement est invalide.');
+      }
+      targetColumns.push(column);
+      values.push(target.targetId);
+    }
+    const columns = [...commonColumns, ...targetColumns];
+    const placeholders = values.map((_, index) => `$${index + 1}`);
+    return this.queryOne<DocumentLinksRow>(
+      ctx,
+      `WITH inserted AS (
+         INSERT INTO document_links (${columns.join(', ')})
+         VALUES (${placeholders.join(', ')})
+         RETURNING id, organization_id, document_id, accounting_entry_id,
+           invoice_id, declaration_case_id, payment_attempt_id,
+           organization_profile, linked_by, linked_at
+       )
+       SELECT i.id, i.organization_id, i.document_id, i.accounting_entry_id,
+         i.invoice_id, i.declaration_case_id, i.payment_attempt_id,
+         i.organization_profile, i.linked_by, i.linked_at,
+         d.original_filename AS document_filename,
+         d.mime_type AS document_mime_type,
+         d.scan_status AS document_scan_status
+       FROM inserted i
+       JOIN documents d
+         ON d.id = i.document_id AND d.organization_id = i.organization_id`,
+      values,
+    ).then((row) => {
+      if (!row) throw new Error('Insertion de lien sans ligne retournée.');
+      return row;
+    });
+  }
+
+  /**
+   * Détache physiquement un lien; la pièce documentaire demeure immuable.
+   *
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID du document parent.
+   * @param linkId UUID du lien à détacher.
+   * @returns Nombre de liens supprimés (0 ou 1).
+   */
+  async delete(
+    ctx: TenantContext,
+    documentId: string,
+    linkId: string,
+  ): Promise<number> {
+    return this.execute(
+      ctx,
+      `DELETE FROM document_links
+        WHERE document_id = $1 AND id = $2`,
+      [documentId, linkId],
+    );
+  }
 }

@@ -11,10 +11,26 @@ SELECT pg_temp.expect_error('an unknown locale is refused', $q$UPDATE users SET 
 SELECT pg_temp.expect_ok('a supported locale is accepted', $q$UPDATE users SET locale = 'en' WHERE email = 'owner@a.test'$q$);
 
 INSERT INTO tax_centres (id, authority_id, code, name) SELECT '00000000-0000-0000-0000-000000000ce1', id, 'dgi_centre_a', 'Centre A' FROM tax_authorities WHERE code = 'cm_dgi';
-SELECT pg_temp.expect_error('a foreign tax authority is refused', $q$UPDATE organizations SET tax_authority_id = (SELECT id FROM tax_authorities WHERE code = 'ga_dgi') WHERE id = '00000000-0000-0000-0000-00000000000a'$q$, '23514');
-SELECT pg_temp.expect_ok('the national authority is accepted', $q$UPDATE organizations SET tax_authority_id = (SELECT id FROM tax_authorities WHERE code = 'cm_dgi') WHERE id = '00000000-0000-0000-0000-00000000000a'$q$);
-SELECT pg_temp.expect_ok('a centre of that authority is accepted', $q$UPDATE organizations SET tax_centre_id = '00000000-0000-0000-0000-000000000ce1' WHERE id = '00000000-0000-0000-0000-00000000000a'$q$);
-SELECT pg_temp.expect_error('a centre needs its authority', $q$UPDATE organizations SET tax_centre_id = '00000000-0000-0000-0000-000000000ce1' WHERE id = '00000000-0000-0000-0000-00000000000b'$q$, '23514');
+SELECT pg_temp.expect_error('a foreign tax authority is refused', $q$
+  UPDATE organization_authorities
+     SET authority_id = (SELECT id FROM tax_authorities WHERE code = 'ga_dgi')
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000a' AND is_primary
+$q$, '23514');
+SELECT pg_temp.expect_ok('the national authority is accepted', $q$
+  UPDATE organization_authorities
+     SET authority_id = (SELECT id FROM tax_authorities WHERE code = 'cm_dgi')
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000a' AND is_primary
+$q$);
+SELECT pg_temp.expect_ok('a centre of that authority is accepted', $q$
+  UPDATE organization_authorities
+     SET centre_id = '00000000-0000-0000-0000-000000000ce1'
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000a' AND is_primary
+$q$);
+SELECT pg_temp.expect_error('a centre must belong to the selected authority', $q$
+  UPDATE organization_authorities
+     SET centre_id = '00000000-0000-0000-0000-000000000ce1'
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000c' AND is_primary
+$q$, '23503');
 SELECT pg_temp.expect_error('fiscal year start month is bounded', $q$UPDATE organizations SET fiscal_year_start_month = 13 WHERE id = '00000000-0000-0000-0000-00000000000a'$q$, '23514');
 
 INSERT INTO fiscal_years (organization_id, label, period) VALUES ('00000000-0000-0000-0000-00000000000a', '2026', '[2026-01-01,2027-01-01)');

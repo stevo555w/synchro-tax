@@ -16,7 +16,7 @@
  *
  * À respecter :
  *   - Ne jamais autoriser l'écriture directe de id/organization_id/row_version.
- *   - Types PostgreSQL → Zod : NUMERIC → z.string().regex(/^-?\d+(\.\d+)?$/), timestamptz → z.string().datetime(), daterange → { from: z.string(), to: z.string() }.
+ *   - Types PostgreSQL → Zod : NUMERIC → z.string().regex(/^-?\d+(\.\d+)?$/), timestamptz → z.iso.datetime(), daterange → { from: z.string(), to: z.string() }.
  *   - Exporter aussi les types Row depuis le Repository pour cohérence.
  *   - Les champs calculés (created_at, updated_at) sont retirés du Create/Update.
  *

@@ -11,34 +11,6 @@
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
 
--- ---------------------------------------------------------------------------
--- Connexions d'intégration par organisation
--- Le jeton d'accès à une API fiscale est propre à chaque contribuable : une connexion
--- peut donc appartenir à une organisation (organization_id) ou à la plateforme (NULL).
--- ---------------------------------------------------------------------------
-ALTER TABLE integration_connections ADD COLUMN organization_id uuid REFERENCES organizations (id);
-CREATE INDEX integration_connections_org_idx ON integration_connections (organization_id) WHERE organization_id IS NOT NULL;
-
--- Une route correspond à son type de capacité et respecte la propriété de la connexion.
-CREATE OR REPLACE FUNCTION integration_route_guard() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE
-  v_code text;
-  v_conn_org uuid;
-BEGIN
-  IF NEW.capability_id IS NOT NULL THEN
-    SELECT cap.capability_code, c.organization_id INTO v_code, v_conn_org
-    FROM integration_capabilities cap JOIN integration_connections c ON c.id = cap.connection_id
-    WHERE cap.id = NEW.capability_id;
-    IF v_code IS DISTINCT FROM NEW.capability_code THEN
-      RAISE EXCEPTION 'the route capability does not match the capability type' USING ERRCODE = '23514';
-    END IF;
-    IF v_conn_org IS NOT NULL AND NEW.organization_id IS DISTINCT FROM v_conn_org THEN
-      RAISE EXCEPTION 'a connection owned by an organization is routable only for that organization' USING ERRCODE = '23514';
-    END IF;
-  END IF;
-  RETURN NEW;
-END;
-$$;
 
 -- ---------------------------------------------------------------------------
 -- Catalogue des portées d'accès (équivalent des access scopes de Shopify)
@@ -59,24 +31,7 @@ CREATE TABLE api_rate_limit_policies (
   description text NOT NULL
 );
 
--- ---------------------------------------------------------------------------
--- Annuaire des applications (App Store)
--- ---------------------------------------------------------------------------
-INSERT INTO state_transitions (entity, from_state, to_state) VALUES
-  ('app_listing', 'draft', 'in_review'),
-  ('app_listing', 'in_review', 'draft'),
-  ('app_listing', 'in_review', 'published'),
-  ('app_listing', 'published', 'suspended'),
-  ('app_listing', 'suspended', 'published'),
-  ('app_listing', 'published', 'retired'),
-  ('app_listing', 'suspended', 'retired'),
-  ('app_installation', 'pending', 'active'),
-  ('app_installation', 'active', 'suspended'),
-  ('app_installation', 'suspended', 'active'),
-  ('app_installation', 'pending', 'uninstalled'),
-  ('app_installation', 'active', 'uninstalled'),
-  ('app_installation', 'suspended', 'uninstalled')
-ON CONFLICT DO NOTHING;
+
 
 -- Annuaire des applications : connecteurs, extensions et applications personnalisées. Équivalent
 -- d'un magasin d'applications avec revue avant publication.
@@ -87,6 +42,8 @@ CREATE TABLE app_listings (
   developer_name text NOT NULL,
   summary text NOT NULL CHECK (char_length(summary) <= 300),
   description text,
+  logo_url  text CHECK (logo_url IS NULL OR logo_url ~ '^https://'),
+  cover_url text CHECK (cover_url IS NULL OR cover_url ~ '^https://'),
   kind text NOT NULL CHECK (kind IN ('connector','extension','custom')),
   visibility text NOT NULL CHECK (visibility IN ('public','private','custom')),
   status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','in_review','published','suspended','retired')),
@@ -112,6 +69,13 @@ CREATE TRIGGER app_listings_set_updated_at BEFORE UPDATE ON app_listings FOR EAC
 -- BEFORE update : Contrôle des transitions d'état de l'entité app_listing selon state_transitions.
 CREATE TRIGGER app_listings_transition BEFORE UPDATE ON app_listings FOR EACH ROW EXECUTE FUNCTION enforce_state_transition('app_listing', 'status');
 
+COMMENT ON COLUMN app_listings.logo_url IS
+  'URL HTTPS du logo de l''application, affiché dans l''annuaire et les installations.';
+COMMENT ON COLUMN app_listings.cover_url IS
+  'URL HTTPS de l''image de couverture (bannière de la fiche application).';
+
+
+  
 -- Catalogue des sujets de webhook (déclaré avant app_versions qui y fait référence).
 CREATE TABLE webhook_topics (
   code text PRIMARY KEY CHECK (code ~ '^[a-z_]+/[a-z_]+$'),

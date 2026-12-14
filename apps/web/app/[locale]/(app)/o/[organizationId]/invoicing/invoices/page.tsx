@@ -17,17 +17,42 @@
  *
  * Migrations d'origine : 0006_invoicing
  */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
+import { DemoInvoicesPage } from '@/components/invoicing/demo-invoices';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
 export default async function ListPage({
+  params,
   searchParams,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ organizationId: string }>;
+  searchParams: Promise<{
+    search?: string | string[];
+    status?: string | string[];
+    type?: string | string[];
+  }>;
 }) {
-  await searchParams;
+  const [{ organizationId }, query] = await Promise.all([params, searchParams]);
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    return (
+      <DemoInvoicesPage
+        organizationId={organizationId}
+        search={firstValue(query.search)}
+        status={firstValue(query.status) || 'all'}
+        type={firstValue(query.type) || 'all'}
+      />
+    );
+  }
+
   return (
     <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">invoices</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+      <h1 className="text-2xl font-semibold">Factures</h1>
+      <p className="text-muted-foreground text-sm">
+        Les documents réels seront chargés depuis le service de facturation.
+      </p>
     </main>
   );
+}
+
+function firstValue(value?: string | string[]): string {
+  return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
 }

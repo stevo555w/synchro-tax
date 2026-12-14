@@ -5,11 +5,13 @@ Rôle : Sonde /health.
   - Réponse: {'status': 'ok'}.
 """
 
-from fastapi import APIRouter
+from app.core.security import verify_request
+from fastapi import APIRouter, Request
 
 router = APIRouter()
 
 
 @router.get("/health")
-def health() -> dict[str, str]:
+async def health(request: Request) -> dict[str, str]:
+    await verify_request(request)
     return {"status": "ok"}

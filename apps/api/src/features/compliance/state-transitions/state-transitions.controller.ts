@@ -1,11 +1,18 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { SessionGuard } from '../../../common/guards/session.guard';
 import { PermissionsGuard } from '../../../common/guards/permissions.guard';
 import { StateTransitionsService } from './state-transitions.service';
 import type { TenantContext } from '../../../database/tenant-context';
 
 /** Contrôleur state_transitions — permissions vérifiées côté serveur. */
-@Controller('v1/compliance/state-transitions')
+@Controller('compliance/state-transitions')
 @UseGuards(SessionGuard, PermissionsGuard)
 export class StateTransitionsController {
   constructor(private readonly service: StateTransitionsService) {}
@@ -15,7 +22,7 @@ export class StateTransitionsController {
       Number(limit) || 50,
     );
   }
-  @Get(':id') get(@Param('id') id: string) {
+  @Get(':id') get(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.findById({} as unknown as TenantContext, id);
   }
 }

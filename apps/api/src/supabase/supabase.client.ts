@@ -17,7 +17,8 @@ import type { SupabaseClient } from '@supabase/supabase-js';
  * Token d'injection du client Supabase serveur (`service_role`).
  *
  * ⚠️ Ce client bypass RLS. Il ne doit être injecté que dans :
- *   - `StorageService` (bucket privé `guc-documents`)
+ *   - `StorageService` (buckets `guc-documents` privé et
+ *     `guc-organization-assets` public)
  *   - les workers de purge (`expiry-purger`)
  *
  * Il ne doit JAMAIS être injecté dans un service de feature métier.

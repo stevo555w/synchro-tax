@@ -1,0 +1,15 @@
+Vraies credentials :
+
+    Console Google Cloud → https://console.cloud.google.com/apis/credentials
+
+    Créer un OAuth 2.0 Client ID (Web application)
+
+    Authorized redirect URI : http://localhost:3001/v1/auth/oauth/google/callback
+
+    Copier Client ID + Client Secret réels dans .env
+
+bash
+
+GOOGLE_CLIENT_ID=123456789-abcdefg.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=GOCSPX-vraie-valeur-secrete
+GOOGLE_REDIRECT_URI=http://localhost:3001/v1/auth/oauth/google/callback

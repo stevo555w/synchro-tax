@@ -267,7 +267,6 @@ BEGIN
 END;
 $$;
 DROP TABLE IF EXISTS exchange_rates CASCADE;
-DROP TYPE IF EXISTS exchange_rate_source CASCADE;
 DROP FUNCTION IF EXISTS invoice_settled_amount(uuid, uuid) CASCADE;
 DROP FUNCTION IF EXISTS invoice_payment_fx() CASCADE;
 DROP FUNCTION IF EXISTS invoice_fx() CASCADE;

@@ -12,25 +12,31 @@
  *     le hash des codes)
  *   - `apps/api/src/database/tenant-context.ts`
  *
- * Ressources DB touchées : `verification_challenges` (délégué au repo).
+ * Ressources DB touchées : `verification_challenges` et
+ * `auth_verification_deliveries` (via le repository).
  *
- * À implémenter :
- *   - `createChallenge(ctx, userId, channel, target, purpose)` → `{ challengeId, code }`
- *   - `verifyChallenge(ctx, userId, code, allowedPurposes)` → `{ purpose }`
- *   - `deleteExpired(ctx, before)` → nombre (worker)
+ * Opérations prises en charge :
+ *   - `create()` retourne un code en clair uniquement à l'appelant autorisé
+ *     à l'envoyer immédiatement ;
+ *   - `createForDelivery()` chiffre le code et persiste challenge + outbox
+ *     atomiquement, sans retourner le code ;
+ *   - `verify()` vérifie plusieurs challenges actifs, applique la purpose
+ *     autorisée, incrémente les tentatives invalides et consomme le succès ;
+ *   - les helpers de lecture, consommation et purge délèguent au repository.
  *
  * À respecter :
- *   - **Le code en clair n'est JAMAIS stocké** — seul un HMAC-SHA256
- *     hex l'est (`code_hash`).
- *   - **Un seul challenge actif par (user, purpose)** — `createChallenge`
- *     supprime l'ancien avant d'insérer.
+ *   - **Le code en clair n'est jamais stocké en base** : le challenge conserve
+ *     son HMAC-SHA256 (`code_hash`) et l'outbox conserve uniquement son
+ *     chiffrement AES-GCM.
+ *   - **Un seul challenge actif par (user, purpose)** — `create()` et
+ *     `createForDelivery()` suppriment l'ancien avant d'insérer.
  *   - **Vérification multi-challenges** : le code est testé contre TOUS
  *     les challenges actifs de l'utilisateur, car plusieurs purposes
  *     peuvent coexister (ex. signup + sensitive_action). Le premier qui
  *     matche gagne.
  *   - **Restriction de purpose** : `allowedPurposes` filtre les
  *     challenges acceptés. Un code valide pour `password_reset` soumis
- *     à `verify-contact` (allowed = signup/contact_change) est rejeté
+ *     à `verify` (allowed = signup/contact_change) est rejeté
  *     SANS être consommé.
  *   - **Incrément des tentatives uniquement en cas de code invalide**
  *     (ou purpose non autorisée). Un code valide ne consomme qu'un seul
@@ -45,7 +51,8 @@
  *     (`auth.challenge_invalid`, `auth.challenge_expired`,
  *     `auth.challenge_attempts_exceeded`, `auth.challenge_wrong_purpose`).
  *
- * Migrations d'origine : 0002_identity
+ * Migrations d'origine : 0002_identity, 0011_row_level_security et
+ * 0026_auth_verification_delivery.
  */
 
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
@@ -62,6 +69,7 @@ import {
   VerificationChallengesRepository,
   type ChallengeRow,
 } from './verification-challenges.repository';
+import { AuthVerificationDeliveryCipher } from './auth-verification-delivery-cipher';
 
 /** TTL par défaut d'un challenge : 10 minutes. */
 export const DEFAULT_CHALLENGE_TTL_SECONDS = 600;
@@ -70,8 +78,8 @@ export const DEFAULT_CHALLENGE_TTL_SECONDS = 600;
 export const DEFAULT_MAX_ATTEMPTS = 5;
 
 /**
- * Entrée de `createChallenge()`. Appelée par `RegisterUseCase`,
- * `PasswordResetUseCase`, `VerifyContactUseCase` (resend),
+ * Entrée de `create()`. Appelée par `RegisterUseCase`,
+ * `PasswordResetUseCase`, `VerifyUseCase` (resend),
  * `MfaChallengeUseCase`, `MfaEnrollUseCase`.
  */
 export interface CreateChallengeInput {
@@ -83,6 +91,10 @@ export interface CreateChallengeInput {
   target: string;
   /** Purpose du challenge. */
   purpose: ChallengePurpose;
+  /** Durée de validité personnalisée, en secondes. */
+  ttlSeconds?: number;
+  /** Parcours à reprendre après vérification d'un challenge signup. */
+  nextAction?: 'password-reset';
 }
 
 @Injectable()
@@ -90,8 +102,17 @@ export class VerificationChallengesService {
   private readonly logger = new Logger(VerificationChallengesService.name);
   private readonly hmacSecret: string;
 
+  /**
+   * Initialise le hachage des challenges et le support de livraison chiffrée.
+   *
+   * @param repo Dépôt SQL pour la création et la vérification des challenges.
+   * @param deliveryCipher Chiffre les OTP conservés dans l'outbox durable.
+   * @param config Configuration applicative contenant le secret HMAC.
+   * @throws Si le secret HMAC est absent ou comporte moins de 32 caractères.
+   */
   constructor(
     private readonly repo: VerificationChallengesRepository,
+    private readonly deliveryCipher: AuthVerificationDeliveryCipher,
     config: ConfigService<AppConfiguration, true>,
   ) {
     this.hmacSecret = config.get('fastapi.hmacSecret', { infer: true });
@@ -110,12 +131,10 @@ export class VerificationChallengesService {
    * Crée un nouveau challenge pour un utilisateur.
    *
    * Étapes :
-   *   1. Supprime les challenges actifs du même (user, purpose) — garantit
-   *      qu'un seul code est valide à la fois.
-   *   2. Génère un code à 6 chiffres (crypto.randomInt).
-   *   3. Calcule le HMAC-SHA256 hex du code.
-   *   4. Insère le challenge avec `expires_at = now() + ttl`.
-   *   5. Retourne le code EN CLAIR pour que l'appelant l'envoie par SMS
+   *   1. Génère un code à 6 chiffres (crypto.randomInt).
+   *   2. Calcule le HMAC-SHA256 hex du code.
+   *   3. Remplace les challenges actifs et insère le nouveau en une requête.
+   *   4. Retourne le code EN CLAIR pour que l'appelant l'envoie par SMS
    *      ou email — le service ne fait pas l'envoi lui-même.
    *
    * ⚠️ Le code en clair ne doit JAMAIS être loggé. Le retour est destiné
@@ -125,27 +144,29 @@ export class VerificationChallengesService {
    * @param input Identité cible + purpose
    * @returns `{ challengeId, code }` — le code en clair à envoyer
    */
-  async createChallenge(
+  async create(
     ctx: TenantContext,
     input: CreateChallengeInput,
-  ): Promise<{ challengeId: string; code: string }> {
-    // 1. Nettoyage : invalide les anciens challenges de même purpose.
-    await this.repo.deleteActiveByUser(ctx, input.userId, input.purpose);
-
-    // 2. Code à 6 chiffres — crypto.randomInt pour distribution uniforme.
+  ): Promise<{
+    challengeId: string;
+    code: string;
+    createdAt: Date;
+    expiresAt: Date;
+  }> {
+    // Code à 6 chiffres — crypto.randomInt pour distribution uniforme.
     const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
 
-    // 3. Hash HMAC-SHA256 (clé = SERVICE_HMAC_SECRET partagé).
+    // Hash HMAC-SHA256 (clé = SERVICE_HMAC_SECRET partagé).
     const codeHash = this.hashCode(code);
 
-    // 4. Insert.
+    // Supprime l'ancien challenge et insère le nouveau en une requête.
     const row = await this.repo.create(ctx, {
       userId: input.userId,
       channel: input.channel,
       target: input.target,
       purpose: input.purpose,
       codeHash,
-      ttlSeconds: DEFAULT_CHALLENGE_TTL_SECONDS,
+      ttlSeconds: input.ttlSeconds ?? DEFAULT_CHALLENGE_TTL_SECONDS,
       maxAttempts: DEFAULT_MAX_ATTEMPTS,
     });
 
@@ -153,7 +174,59 @@ export class VerificationChallengesService {
       `Challenge créé (user=${input.userId}, purpose=${input.purpose}, channel=${input.channel}, id=${row.id})`,
     );
 
-    return { challengeId: row.id, code };
+    return {
+      challengeId: row.id,
+      code,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+    };
+  }
+
+  /**
+   * Creates a verification challenge and its encrypted delivery request
+   * atomically, without returning the plaintext code to the caller.
+   *
+   * The challenge, encrypted code, and delivery intent are committed
+   * atomically. A worker sends the message outside the originating
+   * request path. The plaintext code is never returned to the caller.
+   *
+   * @param ctx Tenant context for the target user.
+   * @param input User, destination channel, target, purpose, and optional flow metadata.
+   * @returns Challenge identifiers and validity timestamps; never the OTP.
+   */
+  async createForDelivery(
+    ctx: TenantContext,
+    input: CreateChallengeInput,
+  ): Promise<{
+    challengeId: string;
+    createdAt: Date;
+    expiresAt: Date;
+  }> {
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const row = await this.repo.createWithDelivery(
+      ctx,
+      {
+        userId: input.userId,
+        channel: input.channel,
+        target: input.target,
+        purpose: input.purpose,
+        codeHash: this.hashCode(code),
+        ttlSeconds: input.ttlSeconds ?? DEFAULT_CHALLENGE_TTL_SECONDS,
+        maxAttempts: DEFAULT_MAX_ATTEMPTS,
+      },
+      this.deliveryCipher.encrypt(code),
+      input.nextAction ?? null,
+    );
+
+    this.logger.log(
+      `Challenge et demande de livraison créés (user=${input.userId}, purpose=${input.purpose}, channel=${input.channel}, id=${row.id})`,
+    );
+
+    return {
+      challengeId: row.id,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+    };
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -182,14 +255,16 @@ export class VerificationChallengesService {
    * @param userId          UUID de l'utilisateur (déjà résolu par l'appelant)
    * @param code            Code à 6 chiffres fourni par le client
    * @param allowedPurposes Purposes acceptées pour cet endpoint
-   * @returns `{ purpose }` — la purpose du challenge consommé
+   * @returns `{ purpose, challengeId }` — purpose du challenge consommé
+   *          et son id (utile pour signer un token de continuation, ex.
+   *          `resetToken` du flow password-reset).
    */
-  async verifyChallenge(
+  async verify(
     ctx: TenantContext,
     userId: string,
     code: string,
     allowedPurposes: readonly ChallengePurpose[],
-  ): Promise<{ purpose: ChallengePurpose }> {
+  ): Promise<{ purpose: ChallengePurpose; challengeId: string }> {
     // 1. Charge tous les challenges actifs.
     const challenges = await this.repo.findAllActiveByUser(ctx, userId);
 
@@ -271,7 +346,7 @@ export class VerificationChallengesService {
       `Challenge vérifié et consommé (user=${userId}, purpose=${match.purpose}, id=${match.id})`,
     );
 
-    return { purpose: match.purpose };
+    return { purpose: match.purpose, challengeId: match.id };
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -284,6 +359,140 @@ export class VerificationChallengesService {
    */
   async deleteExpired(ctx: TenantContext, before: Date): Promise<number> {
     return this.repo.deleteExpired(ctx, before);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // LECTURE ACTIVE (helper pour les use-cases resend)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Retourne le challenge actif d'un utilisateur pour une purpose
+   * donnée, ou `null` s'il n'en existe aucun.
+   *
+   * ⚠️ **Utilisé par les endpoints resend** — pour vérifier le
+   *    cooldown (`existing.createdAt`) avant de créer un nouveau
+   *    challenge. Ne consomme PAS le challenge (contrairement à
+   *    `verify`).
+   *
+   * ⚠️ **Un seul challenge actif par (user, purpose)** — la règle est
+   *    garantie par `create()` qui supprime l'ancien. Si 2 challenges
+   *    existaient par erreur (race, bug), on retourne le premier
+   *    trouvé (le comportement reste correct car `create()` nettoie).
+   *
+   * @param ctx     Contexte tenant.
+   * @param userId  UUID de l'utilisateur cible.
+   * @param purpose Purpose attendue (`signup`, `password_reset`, etc.).
+   * @returns `ChallengeRow` si un challenge actif existe, `null` sinon.
+   */
+  async findActiveByPurpose(
+    ctx: TenantContext,
+    userId: string,
+    purpose: ChallengePurpose,
+  ): Promise<ChallengeRow | null> {
+    return this.repo.findActiveByUserAndPurpose(ctx, userId, purpose);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // LECTURE PAR ID (helper pour les flows "verify token")
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Charge un challenge par ID + user + purpose, **sans filtrer sur
+   * l'état actif**.
+   *
+   * ⚠️ **Utilisé par les flows « verify token »** (contact change,
+   *    futurs magic links) — le token HMAC porte `{ userId,
+   *    challengeId }`, mais le use-case doit lire `channel` + `target`
+   *    pour appliquer le changement. Comme le challenge a déjà été
+   *    consommé (atomiquement) avant la lecture, `findActiveByPurpose`
+   *    retournerait `null`. `findByIdForPurpose` retourne le row
+   *    quel que soit son état (actif, consommé, expiré).
+   *
+   * ⚠️ **Wrapper fin** — aucune logique métier. Délègue à
+   *    `repo.findByIdForPurpose()`.
+   *
+   * ⚠️ **`codeHash` retourné** — ne JAMAIS sérialiser en réponse
+   *    HTTP. Le use-case lit uniquement `channel` et `target`.
+   *
+   * @param ctx         Contexte tenant.
+   * @param userId      UUID de `users.id`.
+   * @param challengeId UUID du challenge.
+   * @param purpose     Purpose attendue (filtre défense-en-profondeur).
+   * @returns `ChallengeRow` ou `null`.
+   */
+  async findByIdForPurpose(
+    ctx: TenantContext,
+    userId: string,
+    challengeId: string,
+    purpose: ChallengePurpose,
+  ): Promise<ChallengeRow | null> {
+    return this.repo.findByIdForPurpose(ctx, userId, challengeId, purpose);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // CONSOMMATION ATOMIQUE (helper pour les flows "verify token" / cancel)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Consomme un challenge en vérifiant TOUS les invariants d'activité
+   * de manière atomique — `consumed_at IS NULL AND expires_at > now()
+   * AND purpose = $3 AND user_id = $2`.
+   *
+   * **Différence avec `verify(ctx, userId, code, allowedPurposes)`** :
+   *   - `verify()` exige un **code** (flow standard code-saisi).
+   *   - `consumeIfActive()` NE DEMANDE PAS de code — elle consomme
+   *     directement. Utilisée quand le client a déjà prouvé son
+   *     identité par un autre moyen (token HMAC signé : `changeToken`,
+   *     `cancelToken`).
+   *
+   * ⚠️ **Ne PAS utiliser `consumeIfActive()` sans preuve préalable** —
+   *    sans token HMAC vérifié OU sans session + code, un appelant
+   *    pourrait consommer n'importe quel challenge arbitrairement.
+   *    Le caller DOIT avoir vérifié le token avant.
+   *
+   * ⚠️ **Race-safe** — un seul UPDATE concurrent réussit
+   *    (`rowCount = 1`). Le caller traite `false` comme « challenge
+   *    déjà consommé/expiré/purpose-invalide » — selon le contexte :
+   *      - **verify token** → `400 auth.challenge_invalid` ;
+   *      - **cancel** → `cancelled: false` (idempotent).
+   *
+   * ⚠️ **Idempotent par construction** — un 2ᵉ appel avec le même
+   *    `(userId, challengeId, purpose)` retourne `false` (le
+   *    `consumed_at IS NULL` du WHERE ne matche plus).
+   *
+   * @param ctx         Contexte tenant.
+   * @param userId      UUID de `users.id`.
+   * @param challengeId UUID du challenge à consommer.
+   * @param purpose     Purpose attendue.
+   * @returns `true` si CET appel a effectivement consommé le
+   *          challenge ; `false` sinon (déjà consommé / expiré /
+   *          mauvaise purpose).
+   *
+   * @example Verify token (Mode B) — après vérif HMAC
+   *   ```ts
+   *   const payload = this.tokens.verifyChangeToken(body.changeToken);
+   *   if (!payload) throw new BadRequestException({ code: 'auth.change_token_invalid' });
+   *   const consumed = await this.challenges.consumeIfActive(
+   *     ctx, payload.userId, payload.challengeId, 'contact_change',
+   *   );
+   *   if (!consumed) throw this.invalidChallenge();
+   *   ```
+   *
+   * @example Cancel — idempotent
+   *   ```ts
+   *   const cancelled = await this.challenges.consumeIfActive(
+   *     ctx, payload.userId, payload.challengeId, 'contact_change',
+   *   );
+   *   return { ok: true, cancelled };
+   *   ```
+   */
+  async consumeIfActive(
+    ctx: TenantContext,
+    userId: string,
+    challengeId: string,
+    purpose: ChallengePurpose,
+  ): Promise<boolean> {
+    return this.repo.markConsumedForPurpose(ctx, userId, challengeId, purpose);
   }
 
   // ══════════════════════════════════════════════════════════════════════════

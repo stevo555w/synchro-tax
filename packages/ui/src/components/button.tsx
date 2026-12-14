@@ -37,16 +37,74 @@ const buttonVariants = cva(
   },
 );
 
+/**
+ * Bouton base-ui + variants cva (shadcn-style) — avec **résolution
+ * automatique de `nativeButton`**.
+ *
+ * ⚠️ **`nativeButton` — défaut base-ui `true`** — base-ui attend un
+ *    `<button>` natif. Quand `render` cible un élément non-`<button>`
+ *    (typiquement `<Link>` → `<a>`), base-ui émet un warning en dev :
+ *    « A component that acts as a button expected a native <button>
+ *    because the nativeButton prop is true ».
+ *
+ *    Résolution automatique :
+ *      - **`nativeButton` fourni explicitement** → respecter le caller
+ *        (utile si `render={<button>…</button>}` réellement natif) ;
+ *      - **`render` fourni, `nativeButton` absent** → défaut `false`
+ *        (cas `<Link>` 99 % du temps — `<a role="button">` avec
+ *        sémantique bouton ajoutée par base-ui, sans warning) ;
+ *      - **`render` absent** → défaut `true` (vrai `<button>` natif,
+ *        comportement historique).
+ *
+ * ⚠️ **Pas de fix per-usage** — cette résolution évite d'ajouter
+ *    `nativeButton={false}` sur ~10 callers (`login-form`,
+ *    `forgot-password-form`, `verify-link-flow`, `password-reset-link-flow`,
+ *    `verify-contact-change-flow`, `organization-not-found`, etc.).
+ *
+ * ⚠️ **Cas `render={<CustomButton>}` qui wrappe un `<button>`** — si
+ *    le caller sait que le render target EST un `<button>` natif, il
+ *    DOIT passer `nativeButton={true}` explicitement. Sans ça, base-ui
+ *    ajoute `role="button"` redondant sur un élément déjà natif
+ *    sémantique.
+ *
+ * @example Bouton standard (rend un `<button>`)
+ *   ```tsx
+ *   <Button>Cliquer</Button>
+ *   // → <button class="…">Cliquer</button>
+ *   ```
+ *
+ * @example Bouton-Link (rend un `<a>` sans warning)
+ *   ```tsx
+ *   <Button render={<Link href="/login" />}>Retour</Button>
+ *   // → <a href="/login" role="button" class="…">Retour</a>
+ *   //    (nativeButton auto-défaut à false)
+ *   ```
+ *
+ * @example Bouton-Link sur un `<button>` custom (override explicite)
+ *   ```tsx
+ *   <Button render={<CustomButton />} nativeButton>
+ *     Cliquer
+ *   </Button>
+ *   // → force nativeButton=true (render target doit être un <button> natif)
+ *   ```
+ */
 function Button({
   className,
   variant = 'default',
   size = 'default',
+  nativeButton,
+  render,
   ...props
 }: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+  // Résolution automatique — voir JSDoc au-dessus.
+  const resolvedNativeButton = nativeButton !== undefined ? nativeButton : render === undefined;
+
   return (
     <ButtonPrimitive
       data-slot="button"
       className={cn(buttonVariants({ variant, size, className }))}
+      nativeButton={resolvedNativeButton}
+      render={render}
       {...props}
     />
   );

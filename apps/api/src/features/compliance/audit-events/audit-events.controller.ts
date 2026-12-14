@@ -22,11 +22,19 @@
  *   - Ne jamais renvoyer le message PostgreSQL brut au client.
  *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
  *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
+ *   - Le organizationId est extrait du path via @Param,
+ParseUUIDPipe, jamais du body.
  *
  * Migrations d'origine : 0009_platform
  */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
 import { AuditEventsService } from './audit-events.service';
@@ -39,7 +47,7 @@ import { OrganizationGuard } from '../../../common/guards/organization.guard';
  * Permissions vérifiées côté serveur (jamais l'UI).
  */
 @ApiTags('compliance/audit-events')
-@Controller('v1/compliance/audit-events')
+@Controller('compliance/audit-events')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class AuditEventsController {
   constructor(private readonly svc: AuditEventsService) {}
@@ -54,7 +62,7 @@ export class AuditEventsController {
   /** Détail par ID. */
   @Get(':id')
   @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
+  async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.svc.findById({} as never, id);
   }
 }

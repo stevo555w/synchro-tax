@@ -53,9 +53,19 @@
 22. apps/api/src/common/money/money.ts
 23. apps/api/src/common/i18n/i18n.service.ts
 
-- 23-bis. apps/api/src/common/crypto/secret-encryption.service.ts
-- 23-ter. apps/api/src/common/crypto/secret-encryption.service.spec.ts
-- 23-quater. apps/api/src/common/crypto/crypto.module.ts 24. apps/api/src/common/guards/session.guard.ts 25. apps/api/src/common/guards/organization.guard.ts 26. apps/api/src/common/guards/permissions.guard.ts 27. apps/api/src/common/guards/app-token.guard.ts 28. apps/api/src/common/guards/platform-role.guard.ts 29. apps/api/src/common/interceptors/correlation-id.interceptor.ts 30. apps/api/src/common/interceptors/logging.interceptor.ts 31. apps/api/src/common/interceptors/idempotency.interceptor.ts 32. apps/api/src/common/interceptors/audit.interceptor.ts 33. apps/api/src/common/health/health.controller.ts 34. apps/api/src/common/openapi/openapi.ts 35. apps/api/src/common/metrics/metrics.controller.ts 36. apps/api/src/common/common.module.ts (importe 17 → 35 + 23-quater)
+24. apps/api/src/common/guards/session.guard.ts
+25. apps/api/src/common/guards/organization.guard.ts
+26. apps/api/src/common/guards/permissions.guard.ts
+27. apps/api/src/common/guards/app-token.guard.ts
+28. apps/api/src/common/guards/platform-role.guard.ts
+29. apps/api/src/common/interceptors/correlation-id.interceptor.ts
+30. apps/api/src/common/interceptors/logging.interceptor.ts
+31. apps/api/src/common/interceptors/idempotency.interceptor.ts
+32. apps/api/src/common/interceptors/audit.interceptor.ts
+33. apps/api/src/common/health/health.controller.ts
+34. apps/api/src/common/openapi/openapi.ts
+35. apps/api/src/common/metrics/metrics.controller.ts
+36. apps/api/src/common/common.module.ts (importe 17 → 35)
 
 ### 3.5 Intégrations — contrat + exécuteur (avant les features qui les consomment)
 
@@ -100,27 +110,14 @@ Ordre des features :
 
 ### 3.7 Workers (dépendent des features)
 
-57. `apps/api/src/workers/outbox-publisher.worker.ts`
-58. `apps/api/src/workers/notification-dispatcher.worker.ts`
-59. `apps/api/src/workers/payment-reconciler.worker.ts`
-60. `apps/api/src/workers/audit-chain-verifier.worker.ts`
-61. `apps/api/src/workers/expiry-purger.worker.ts`
-62. `apps/api/src/workers/obligation-generator.worker.ts`
-63. `apps/api/src/workers/exchange-rate-sync.worker.ts`
-64. `apps/api/src/workers/webhook-delivery.worker.ts`
-
-Réponse — CryptoModule dans CommonModule ✅
-
-Tu as raison. CryptoModule est une infrastructure transverse (utilisable par mfa-factors, integration_connections, webhook_subscriptions en Phase 4). Le pattern existant est clair :
-text
-
-AppModule
-└── CommonModule (@Global)
-├── DatabaseModule (@Global)
-├── RedisModule (@Global)
-└── CryptoModule (@Global) ← AJOUT ICI (pas dans AppModule)
-
-AppModule n'a rien à connaître de CryptoModule — c'est le rôle de CommonModule d'agréger l'infra transverse. C'est cohérent avec DatabaseModule et RedisModule qui sont déjà là.
+57. `apps/api/src/workers/outbox-publisher.cron.ts`
+58. `apps/api/src/workers/notification-dispatcher.cron.ts`
+59. `apps/api/src/workers/payment-reconciler.cron.ts`
+60. `apps/api/src/workers/audit-chain-verifier.cron.ts`
+61. `apps/api/src/workers/expiry-purger.cron.ts`
+62. `apps/api/src/workers/obligation-generator.cron.ts`
+63. `apps/api/src/workers/sync-exchange-rates.cron.ts`
+64. `apps/api/src/workers/webhook-delivery.cron.ts`
 
 ### 3.8 Adaptateurs d'intégration (dépendent du `route-executor`)
 
@@ -152,7 +149,6 @@ Pour **chaque** prestataire (8 au total), 5 fichiers dans l'ordre :
 
 ### 4.1 Configuration
 
-110. `apps/web/env.ts`
 111. `apps/web/.env.example`
 
 ### 4.2 i18n

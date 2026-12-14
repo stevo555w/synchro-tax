@@ -1,33 +1,87 @@
-/**
- * Rôle : Page liste de `payment_events`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
- *
- * Dépend de :
- *   - apps/web/features/payments/payment-events/columns.tsx
- *   - apps/web/features/payments/payment-events/api.ts
- *
- * Ressources DB touchées : payment_events
- *
- * À implémenter :
- *   - export default async function PaymentEventsListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0008_payments_links
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
-  searchParams,
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+import { requireSession } from '@/lib/auth/session';
+import { serverHttp } from '@/lib/api/server';
+import Link from 'next/link';
+import type { Locale } from '@/i18n/routing';
+
+type PaymentEvent = {
+  id: string;
+  payment_attempt_id: string;
+  provider_id: string;
+  provider_event_id: string;
+  event_type: string;
+  reported_status: string | null;
+  signature_verified: boolean;
+  received_at: string;
+  processed_at: string | null;
+  processing_error: string | null;
+};
+
+export default async function PaymentEventsPage({
+  params,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ locale: string; organizationId: string }>;
 }) {
-  await searchParams;
+  const { locale, organizationId } = await params;
+  await requireSession(locale);
+  const events = await serverHttp.get<PaymentEvent[]>(
+    `/v1/organizations/${organizationId}/payments/payment-events`,
+    { locale: locale as Locale, query: { limit: 200 } },
+  );
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">payment-events</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <PageHeader
+        eyebrow="Paiements"
+        title="Événements prestataire"
+        description="Historique des notifications reçues des prestataires de paiement."
+      />
+      {events.length === 0 ? (
+        <p className="text-muted-foreground rounded-xl border border-dashed p-8 text-center">
+          Aucun événement de paiement.
+        </p>
+      ) : (
+        <div className="overflow-hidden rounded-xl border">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-muted/50">
+              <tr>
+                <th className="p-3">Événement prestataire</th>
+                <th className="p-3">Tentative</th>
+                <th className="p-3">Type</th>
+                <th className="p-3">Statut</th>
+                <th className="p-3">Signature</th>
+                <th className="p-3">Reçu le</th>
+              </tr>
+            </thead>
+            <tbody>
+              {events.map((event) => (
+                <tr key={event.id} className="border-t">
+                  <td className="p-3 font-medium">
+                    <Link
+                      className="text-primary hover:underline"
+                      href={`/${locale}/o/${organizationId}/payments/payment-events/${event.id}`}
+                    >
+                      {event.provider_event_id}
+                    </Link>
+                  </td>
+                  <td className="p-3">
+                    <Link
+                      className="text-primary hover:underline"
+                      href={`/${locale}/o/${organizationId}/payments/payment-attempts/${event.payment_attempt_id}`}
+                    >
+                      {event.payment_attempt_id}
+                    </Link>
+                  </td>
+                  <td className="p-3">{event.event_type}</td>
+                  <td className="p-3">{event.reported_status ?? '—'}</td>
+                  <td className="p-3">{event.signature_verified ? 'Vérifiée' : 'Non vérifiée'}</td>
+                  <td className="p-3">{new Date(event.received_at).toLocaleString(locale)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </PageContainer>
   );
 }

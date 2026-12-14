@@ -28,13 +28,28 @@ erDiagram
     uuid id PK
     uuid user_id FK
   }
+  organizations {
+    uuid id PK
+    char country_code FK
+    char base_currency FK
+    uuid created_by FK
+    uuid closed_by FK
+    uuid tax_authority_id FK
+    uuid tax_centre_id FK
+    uuid account_plan_id FK
+  }
   user_consents {
+    uuid id PK
+    uuid user_id FK
+  }
+  user_identity_providers {
     uuid id PK
     uuid user_id FK
   }
   user_sessions {
     uuid id PK
     uuid user_id FK
+    uuid organization_id FK
     uuid device_id FK
   }
   users {
@@ -54,8 +69,10 @@ erDiagram
   users ||--o{ mfa_factors : "user_id"
   users ||--o{ mfa_recovery_codes : "user_id"
   users ||--o{ user_consents : "user_id"
+  users ||--o{ user_identity_providers : "user_id"
   locales ||--o{ users : "locale"
   devices |o--o{ user_sessions : "device_id"
+  organizations |o--o{ user_sessions : "organization_id"
   users ||--o{ user_sessions : "user_id"
   countries ||--o{ ussd_sessions : "country_code"
   users |o--o{ ussd_sessions : "user_id"
@@ -171,6 +188,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -222,6 +240,7 @@ erDiagram
   users ||--o{ organization_memberships : "user_id"
   account_plans |o--o{ organizations : "account_plan_id"
   currencies ||--o{ organizations : "base_currency"
+  users |o--o{ organizations : "closed_by"
   countries ||--o{ organizations : "country_code"
   users ||--o{ organizations : "created_by"
   tax_authorities |o--o{ organizations : "tax_authority_id"
@@ -237,7 +256,7 @@ erDiagram
   organizations |o--o{ roles : "organization_id"
 ```
 
-## Comptabilité de trésorerie, tiers, catalogue et pièces
+## Comptabilité de trésorerie, tiers et pièces
 
 ```mermaid
 erDiagram
@@ -271,11 +290,6 @@ erDiagram
     text tax_identifier_scheme FK
     uuid user_id FK
     uuid invited_by FK
-  }
-  catalog_items {
-    uuid id PK
-    uuid organization_id FK
-    char currency FK
   }
   countries {
     char code PK
@@ -366,6 +380,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -401,8 +416,6 @@ erDiagram
   organizations ||--o{ business_parties : "organization_id"
   identifier_schemes |o--o{ business_parties : "tax_identifier_scheme"
   users |o--o{ business_parties : "user_id"
-  currencies ||--o{ catalog_items : "currency"
-  organizations ||--o{ catalog_items : "organization_id"
   accounting_entries |o--o{ document_links : "accounting_entry_id"
   declaration_cases |o--o{ document_links : "declaration_case_id"
   documents ||--o{ document_links : "document_id"
@@ -455,6 +468,8 @@ erDiagram
     uuid id PK
     uuid organization_id FK
     char currency FK
+    uuid category_id FK
+    text product_type_code FK
   }
   credit_note_applications {
     uuid id PK
@@ -521,6 +536,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -623,6 +639,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -766,6 +783,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -841,6 +859,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -954,6 +973,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -1049,6 +1069,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -1089,6 +1110,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -1117,6 +1139,82 @@ erDiagram
   currencies ||--o{ payroll_runs : "currency"
   users |o--o{ payroll_runs : "finalized_by"
   organizations ||--o{ payroll_runs : "organization_id"
+```
+
+## Marketplace : catégories, produits, attributs et vitrine publique
+
+```mermaid
+erDiagram
+  catalog_item_attribute_values {
+    uuid catalog_item_id PK
+    uuid attribute_definition_id PK
+    uuid organization_id FK
+  }
+  catalog_item_images {
+    uuid id PK
+    uuid organization_id FK
+    uuid catalog_item_id FK
+  }
+  catalog_items {
+    uuid id PK
+    uuid organization_id FK
+    char currency FK
+    uuid category_id FK
+    text product_type_code FK
+  }
+  currencies {
+    char code PK
+  }
+  organizations {
+    uuid id PK
+    char country_code FK
+    char base_currency FK
+    uuid created_by FK
+    uuid closed_by FK
+    uuid tax_authority_id FK
+    uuid tax_centre_id FK
+    uuid account_plan_id FK
+  }
+  product_attribute_definitions {
+    uuid id PK
+    uuid organization_id FK
+  }
+  product_categories {
+    uuid id PK
+    uuid parent_id FK
+  }
+  organization_product_categories {
+    uuid organization_id PK, FK
+    uuid category_id PK, FK
+    uuid selected_by FK
+  }
+  product_type_suggestions {
+    uuid id PK
+    uuid organization_id FK
+    text suggested_type_code FK
+    uuid created_by FK
+  }
+  product_types {
+    text code PK
+  }
+  users {
+    uuid id PK
+    text locale FK
+  }
+  product_attribute_definitions ||--o{ catalog_item_attribute_values : "attribute_definition_id"
+  catalog_items ||--o{ catalog_item_attribute_values : "catalog_item_id"
+  catalog_items ||--o{ catalog_item_images : "catalog_item_id"
+  organization_product_categories |o--o{ catalog_items : "organization_id + category_id"
+  currencies ||--o{ catalog_items : "currency"
+  organizations ||--o{ catalog_items : "organization_id"
+  product_types |o--o{ catalog_items : "product_type_code"
+  organizations ||--o{ product_attribute_definitions : "organization_id"
+  organizations ||--o{ organization_product_categories : "organization_id"
+  product_categories ||--o{ organization_product_categories : "category_id"
+  product_categories |o--o{ product_categories : "parent_id"
+  users ||--o{ product_type_suggestions : "created_by"
+  organizations ||--o{ product_type_suggestions : "organization_id"
+  product_types |o--o{ product_type_suggestions : "suggested_type_code"
 ```
 
 ## Intégrations : annuaire, capacités, routage, échanges, add-ons
@@ -1182,6 +1280,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -1299,6 +1398,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -1422,6 +1522,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK

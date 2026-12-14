@@ -1,61 +1,58 @@
-/**
- * Rôle : Contrôleur HTTP de `notification_preferences` sous /v1/me/notification-preferences. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
- *
- * Dépend de :
- *   - apps/api/src/features/notifications/notification-preferences/notification-preferences.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
- *
- * Ressources DB touchées : notification_preferences
- *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *   - @Delete(':id') delete
- *
- * À respecter :
- *   - Permission lecture : self · écriture : self.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0019_channels_security
- */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
-
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Query,
+} from '@nestjs/common';
+import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  CurrentContext,
+  type RequestContext,
+} from '../../../common/decorators/current-context.decorator';
 import { NotificationPreferencesService } from './notification-preferences.service';
-import { SessionGuard } from '../../../common/guards/session.guard';
-import { PermissionsGuard } from '../../../common/guards/permissions.guard';
-import { OrganizationGuard } from '../../../common/guards/organization.guard';
 
-/**
- * Contrôleur HTTP de `notification_preferences`.
- * Permissions vérifiées côté serveur (jamais l'UI).
- */
-@ApiTags('notifications/notification-preferences')
-@Controller('v1/notifications/notification-preferences')
-@UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
+@ApiTags('me/notification-preferences')
+@ApiCookieAuth('sessionCookie')
+@Controller('me/notification-preferences')
 export class NotificationPreferencesController {
-  constructor(private readonly svc: NotificationPreferencesService) {}
+  constructor(private readonly service: NotificationPreferencesService) {}
 
-  /** Liste paginée. */
   @Get()
-  @ApiOperation({ summary: 'Liste' })
-  async list(@Query('limit') limit?: string) {
-    return this.svc.list({} as never, Number(limit) || 50);
+  @ApiOperation({
+    summary: 'List notification preferences for the authenticated user',
+  })
+  list(
+    @CurrentContext() context: RequestContext,
+    @Query('limit') limit?: string,
+  ) {
+    return this.service.list(context, Number(limit) || 200);
   }
 
-  /** Détail par ID. */
-  @Get(':id')
-  @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
-    return this.svc.findById({} as never, id);
+  @Patch(':eventType/:channel')
+  @ApiOperation({
+    summary: 'Set a notification channel preference for the authenticated user',
+  })
+  setEnabled(
+    @CurrentContext() context: RequestContext,
+    @Param('eventType') eventType: string,
+    @Param('channel') channel: string,
+    @Body() body: { isEnabled?: unknown },
+  ) {
+    if (
+      !/^[a-z0-9_.]{1,100}$/.test(eventType) ||
+      !['in_app', 'email', 'sms', 'push'].includes(channel) ||
+      typeof body?.isEnabled !== 'boolean'
+    ) {
+      throw new BadRequestException();
+    }
+    return this.service.setEnabled(
+      context,
+      eventType,
+      channel as 'in_app' | 'email' | 'sms' | 'push',
+      body.isEnabled,
+    );
   }
 }

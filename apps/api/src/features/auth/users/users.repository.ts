@@ -61,6 +61,7 @@ import { TenantContextRunner } from '../../../database/tenant-context';
 import type {
   AdminStatusTarget,
   ListUsersQuery,
+  PlatformRoleCode,
   UpdateUserDto,
   UserStatus,
 } from './users.dto';
@@ -77,6 +78,7 @@ export interface UserRow {
   fullName: string;
   email: string | null;
   emailVerifiedAt: Date | null;
+  avatarUrl: string | null;
   phoneE164: string | null;
   phoneVerifiedAt: Date | null;
   /** ⚠️ Sensible — ne jamais exposer côté API. */
@@ -94,6 +96,46 @@ export interface UserRow {
   identitySubject: string | null;
 }
 
+/** Rôle d'organisation actuellement effectif, enrichi de son tenant. */
+export interface OrganizationRoleSummaryRow {
+  roleCode: string;
+  roleLabel: string;
+  organizationId: string;
+  organizationName: string;
+}
+
+/** Description d'une permission héritée d'un rôle effectif. */
+export interface UserRolePermissionRow {
+  code: string;
+  description: string;
+}
+
+/** Attribution effective chargée pour la page de permissions d'un compte. */
+export interface UserRolePermissionAssignmentRow {
+  assignmentId: string;
+  source: 'platform' | 'organization';
+  roleId: string;
+  roleCode: string;
+  roleLabel: string;
+  membershipId: string | null;
+  organizationId: string | null;
+  organizationName: string | null;
+  reason: string | null;
+  grantedBy: string;
+  grantedByFullName: string;
+  grantedAt: Date;
+  periodFrom: string | null;
+  periodTo: string | null;
+  validUntil: Date | null;
+  permissions: UserRolePermissionRow[];
+}
+
+/** Projection réservée à l'administration, enrichie des rôles des deux scopes. */
+export interface UserListRow extends UserRow {
+  platformRoles: PlatformRoleCode[];
+  organizationRoles: OrganizationRoleSummaryRow[];
+}
+
 /**
  * Colonnes sélectionnées par les SELECT du dépôt. Centralisé pour
  * garantir qu'on n'oublie pas une colonne et qu'on n'en ajoute pas une
@@ -104,6 +146,7 @@ const SELECT_COLUMNS = `
   full_name             AS "fullName",
   email,
   email_verified_at     AS "emailVerifiedAt",
+  avatar_url            AS "avatarUrl",
   phone_e164            AS "phoneE164",
   phone_verified_at     AS "phoneVerifiedAt",
   password_hash         AS "passwordHash",
@@ -119,6 +162,72 @@ const SELECT_COLUMNS = `
   identity_provider     AS "identityProvider",
   identity_subject      AS "identitySubject"
 `;
+
+/**
+ * Rôles d'organisation dont le membership et le grant sont actifs.
+ * `period_from` / `period_to` limitent le périmètre des données accessibles,
+ * pas l'existence de l'attribution. Les codes sont conservés avec le nom du
+ * tenant pour éviter toute ambiguïté entre des rôles personnalisés de même code.
+ */
+const ORGANIZATION_ROLES_SELECT = `
+  COALESCE((
+    SELECT jsonb_agg(
+             jsonb_build_object(
+               'roleCode', active_roles.code,
+               'roleLabel', active_roles.label,
+               'organizationId', active_roles.organization_id,
+               'organizationName', active_roles.organization_name
+             )
+             ORDER BY active_roles.organization_name, active_roles.label, active_roles.code
+           )
+      FROM (
+        SELECT DISTINCT
+               r.code,
+               r.label,
+               o.id AS organization_id,
+               COALESCE(NULLIF(o.trade_name, ''), o.legal_name) AS organization_name
+          FROM organization_memberships m
+          JOIN access_grants ag ON ag.membership_id = m.id
+          JOIN roles r ON r.id = ag.role_id
+          JOIN organizations o ON o.id = m.organization_id
+         WHERE m.user_id = users.id
+           AND m.status = 'active'
+           AND ag.status = 'active'
+           AND (ag.valid_until IS NULL OR ag.valid_until > now())
+           AND r.scope_kind = 'organization'
+           AND (r.organization_id = m.organization_id OR (r.organization_id IS NULL AND r.is_system))
+      ) AS active_roles
+  ), '[]'::jsonb) AS "organizationRoles"
+`;
+
+/** Expression réutilisée par les filtres de portée de la liste des comptes. */
+const HAS_ACTIVE_PLATFORM_ROLE = `EXISTS (
+  SELECT 1
+    FROM platform_role_assignments pra
+    JOIN roles platform_role ON platform_role.id = pra.role_id
+   WHERE pra.user_id = users.id
+     AND pra.revoked_at IS NULL
+     AND platform_role.scope_kind = 'platform'
+     AND platform_role.is_system = TRUE
+)`;
+
+/**
+ * Expression réutilisée pour tester les attributions organisationnelles
+ * actives. Les dates de période bornent les données accessibles, pas le grant.
+ */
+const HAS_ACTIVE_ORGANIZATION_ROLE = `EXISTS (
+  SELECT 1
+    FROM organization_memberships m
+    JOIN access_grants ag ON ag.membership_id = m.id
+    JOIN roles organization_role ON organization_role.id = ag.role_id
+   WHERE m.user_id = users.id
+     AND m.status = 'active'
+     AND ag.status = 'active'
+     AND (ag.valid_until IS NULL OR ag.valid_until > now())
+     AND organization_role.scope_kind = 'organization'
+     AND (organization_role.organization_id = m.organization_id
+          OR (organization_role.organization_id IS NULL AND organization_role.is_system))
+)`;
 
 @Injectable()
 export class UsersRepository extends SqlRepository {
@@ -195,6 +304,38 @@ export class UsersRepository extends SqlRepository {
   }
 
   /**
+   * Cherche un compte pour la fiche d'administration, avec ses rôles
+   * plateforme et organisation actuellement effectifs. Cette projection
+   * reste distincte de `findById`, utilisé par les parcours d'authentification
+   * qui n'ont pas besoin de ces rôles.
+   *
+   * @param ctx Contexte tenant soumis à la RLS.
+   * @param id UUID du compte plateforme.
+   * @returns La ligne et ses rôles globaux actifs, ou `null`.
+   */
+  async findAdminById(
+    ctx: TenantContext,
+    id: string,
+  ): Promise<UserListRow | null> {
+    return this.queryOne<UserListRow>(
+      ctx,
+      `SELECT ${SELECT_COLUMNS},
+              COALESCE((
+                SELECT array_agg(r.code ORDER BY r.code)
+                  FROM platform_role_assignments pra
+                  JOIN roles r ON r.id = pra.role_id
+                 WHERE pra.user_id = users.id
+                   AND pra.revoked_at IS NULL
+                   AND r.scope_kind = 'platform'
+              ), ARRAY[]::text[]) AS "platformRoles",
+              ${ORGANIZATION_ROLES_SELECT}
+         FROM users
+        WHERE id = $1`,
+      [id],
+    );
+  }
+
+  /**
    * Cherche un utilisateur par email (normalisé minuscules).
    *
    * Utilisé par `LoginUseCase` et `PasswordResetUseCase`. La RLS de
@@ -241,6 +382,138 @@ export class UsersRepository extends SqlRepository {
     );
   }
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // LECTURE SYSTÈME (bypass RLS) — flow OAuth non authentifié
+  // ══════════════════════════════════════════════════════════════════════════
+  //
+  // ⚠️ Ces méthodes utilisent `queryOneAsSystem` / `executeAsSystem` — pool
+  //    admin, `row_security = off`. Réservées au callback OAuth où
+  //    `ctx.userId === null` (pas encore de session). Les policies
+  //    `users_self_read` / `users_email_lookup` (migration 0011) ne
+  //    s'appliquent PAS.
+  //
+  // ⚠️ **JAMAIS** utiliser ces méthodes pour une lecture/écriture liée à
+  //    la session utilisateur — préférer `findById` / `findByEmail` /
+  //    `create` (RLS active, défense en profondeur contre les IDOR).
+
+  /**
+   * Cherche un utilisateur par ID en **bypass RLS** (pool admin).
+   *
+   * ⚠️ **Usage strictement limité au callback OAuth** — l'identité
+   *    `(provider, subject)` retourne un `userId`, mais aucune session
+   *    n'existe encore (`ctx.userId === null`). Le pool admin permet de
+   *    charger le user pour créer la session.
+   *
+   * ⚠️ **JAMAIS** pour une lecture liée à la session — utiliser
+   *    `findById` (RLS `id = app.user_id`).
+   *
+   * @param _ctx Contexte tenant (ignoré — bypass RLS)
+   * @param id   UUID de `users.id`
+   * @returns    La ligne complète, ou `null` si introuvable
+   */
+  async findByIdSystem(
+    _ctx: TenantContext,
+    id: string,
+  ): Promise<UserRow | null> {
+    return this.queryOneAsSystem<UserRow>(
+      `SELECT ${SELECT_COLUMNS} FROM users WHERE id = $1`,
+      [id],
+    );
+  }
+
+  /**
+   * Cherche un utilisateur par email en **bypass RLS** (pool admin).
+   *
+   * ⚠️ **Usage strictement limité au callback OAuth** — lookup pour
+   *    décider entre « link_required » (email existant → anti-takeover)
+   *    et « création compte OAuth-only » (email absent).
+   *
+   * ⚠️ **JAMAIS** pour un lookup authentifié — utiliser `findByEmail`
+   *    (RLS `users_email_lookup`).
+   *
+   * ⚠️ **Normalisation** — l'email est passé en minuscules (cohérent
+   *    avec `findByEmail`). La contrainte `users_email_lowercase`
+   *    garantit déjà la normalisation côté DB, mais on la refait
+   *    explicitement pour éviter un mismatch si un appelant passe
+   *    `Amina@Example.com`.
+   *
+   * @param _ctx  Contexte tenant (ignoré — bypass RLS)
+   * @param email Email (normalisé minuscules)
+   * @returns     La ligne complète, ou `null` si introuvable
+   */
+  async findByEmailSystem(
+    _ctx: TenantContext,
+    email: string,
+  ): Promise<UserRow | null> {
+    return this.queryOneAsSystem<UserRow>(
+      `SELECT ${SELECT_COLUMNS} FROM users WHERE email = $1 LIMIT 1`,
+      [email.toLowerCase()],
+    );
+  }
+
+  /**
+   * Crée un utilisateur en **bypass RLS** (pool admin) — utilisé pour le
+   * signup OAuth-only (compte créé à la volée au callback).
+   *
+   * ⚠️ **Différent de `create`** (RLS normale) sur 2 points :
+   *    - `passwordHash` peut être `null` (OAuth-only) ;
+   *    - `emailVerifiedAt` peut être fourni (l'email est vérifié par le
+   *      provider) ;
+   *    - `identityProvider` / `identitySubject` renseignés.
+   *
+   * ⚠️ **Usage strictement limité au callback OAuth** — le flow login
+   *    password utilise `create` (RLS active).
+   *
+   * @param _ctx  Contexte tenant (ignoré — bypass RLS)
+   * @param input Champs OAuth-only (passwordHash nullable,
+   *              identityProvider/Subject nullable, emailVerifiedAt
+   *              nullable)
+   * @returns     La ligne créée
+   *
+   * @throws Error si l'INSERT ne retourne pas de ligne (bug schéma/RLS)
+   */
+  async createSystem(
+    _ctx: TenantContext,
+    input: {
+      fullName: string;
+      email: string;
+      phoneE164: string | null;
+      /** `null` = compte 100% OAuth (`LoginUseCase` refusera password). */
+      passwordHash: string | null;
+      locale: string;
+      status: UserStatus;
+      /** Date de vérification email (le provider a déjà validé). */
+      emailVerifiedAt: Date | null;
+      /** Provider OAuth (`google`|`facebook`|`apple`) — dénormalisation. */
+      identityProvider: string | null;
+      /** Subject OAuth (champ `sub` ou `id`) — dénormalisation. */
+      identitySubject: string | null;
+    },
+  ): Promise<UserRow> {
+    const row = await this.queryOneAsSystem<UserRow>(
+      `INSERT INTO users
+        (full_name, email, phone_e164, password_hash, locale, status,
+          email_verified_at, identity_provider, identity_subject)
+      VALUES ($1, $2, $3, $4, $5, $6::user_status, $7, $8, $9)
+      RETURNING ${SELECT_COLUMNS}`,
+      [
+        input.fullName,
+        input.email,
+        input.phoneE164,
+        input.passwordHash,
+        input.locale,
+        input.status,
+        input.emailVerifiedAt,
+        input.identityProvider,
+        input.identitySubject,
+      ],
+    );
+    if (!row) {
+      throw new Error('users: INSERT (system) sans RETURNING');
+    }
+    return row;
+  }
+
   /**
    * Liste paginée avec filtres admin.
    *
@@ -262,7 +535,7 @@ export class UsersRepository extends SqlRepository {
   async list(
     ctx: TenantContext,
     query: ListUsersQuery,
-  ): Promise<{ rows: UserRow[]; nextCursor: string | null }> {
+  ): Promise<{ rows: UserListRow[]; nextCursor: string | null }> {
     const where: string[] = [];
     const params: unknown[] = [];
 
@@ -273,6 +546,50 @@ export class UsersRepository extends SqlRepository {
 
     if (query.status) {
       where.push(`status = ${addParam(query.status)}::user_status`);
+    }
+    if (query.roleCode === 'none' || query.roleScopeKind === 'none') {
+      where.push(`NOT (${HAS_ACTIVE_PLATFORM_ROLE})`);
+      where.push(`NOT (${HAS_ACTIVE_ORGANIZATION_ROLE})`);
+    } else if (query.roleScopeKind === 'platform') {
+      where.push(HAS_ACTIVE_PLATFORM_ROLE);
+    } else if (query.roleScopeKind === 'organization') {
+      where.push(HAS_ACTIVE_ORGANIZATION_ROLE);
+    }
+
+    if (query.roleCode && query.roleCode !== 'none') {
+      const roleCode = addParam(query.roleCode);
+      const roleCodePredicates: string[] = [];
+
+      if (query.roleScopeKind !== 'organization') {
+        roleCodePredicates.push(`EXISTS (
+          SELECT 1
+            FROM platform_role_assignments pra
+            JOIN roles role ON role.id = pra.role_id
+           WHERE pra.user_id = users.id
+             AND pra.revoked_at IS NULL
+             AND role.scope_kind = 'platform'
+             AND role.code = ${roleCode}
+        )`);
+      }
+
+      if (query.roleScopeKind !== 'platform') {
+        roleCodePredicates.push(`EXISTS (
+          SELECT 1
+            FROM organization_memberships m
+            JOIN access_grants ag ON ag.membership_id = m.id
+            JOIN roles role ON role.id = ag.role_id
+           WHERE m.user_id = users.id
+             AND m.status = 'active'
+             AND ag.status = 'active'
+             AND (ag.valid_until IS NULL OR ag.valid_until > now())
+             AND role.scope_kind = 'organization'
+             AND role.code = ${roleCode}
+             AND (role.organization_id = m.organization_id
+                  OR (role.organization_id IS NULL AND role.is_system))
+        )`);
+      }
+
+      where.push(`(${roleCodePredicates.join(' OR ')})`);
     }
     if (query.locale) {
       where.push(`locale = ${addParam(query.locale)}`);
@@ -286,6 +603,16 @@ export class UsersRepository extends SqlRepository {
       where.push(`phone_e164 IS NOT NULL`);
     } else if (query.hasPhone === false) {
       where.push(`phone_e164 IS NULL`);
+    }
+    if (query.emailVerified === true) {
+      where.push(`email IS NOT NULL AND email_verified_at IS NOT NULL`);
+    } else if (query.emailVerified === false) {
+      where.push(`email IS NOT NULL AND email_verified_at IS NULL`);
+    }
+    if (query.phoneVerified === true) {
+      where.push(`phone_e164 IS NOT NULL AND phone_verified_at IS NOT NULL`);
+    } else if (query.phoneVerified === false) {
+      where.push(`phone_e164 IS NOT NULL AND phone_verified_at IS NULL`);
     }
     if (query.search) {
       const pattern = `%${query.search.replace(/[%_]/g, '\\$&')}%`;
@@ -314,9 +641,18 @@ export class UsersRepository extends SqlRepository {
 
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
-    const rows = await this.query<UserRow>(
+    const rows = await this.query<UserListRow>(
       ctx,
-      `SELECT ${SELECT_COLUMNS}
+      `SELECT ${SELECT_COLUMNS},
+              COALESCE((
+                SELECT array_agg(r.code ORDER BY r.code)
+                  FROM platform_role_assignments pra
+                  JOIN roles r ON r.id = pra.role_id
+                 WHERE pra.user_id = users.id
+                   AND pra.revoked_at IS NULL
+                   AND r.scope_kind = 'platform'
+              ), ARRAY[]::text[]) AS "platformRoles",
+              ${ORGANIZATION_ROLES_SELECT}
          FROM users
          ${whereSql}
          ORDER BY created_at DESC, id DESC
@@ -333,6 +669,108 @@ export class UsersRepository extends SqlRepository {
         : null;
 
     return { rows: pageRows, nextCursor };
+  }
+
+  /**
+   * Liste les attributions et permissions actuellement effectives d'un
+   * utilisateur, toutes organisations confondues.
+   *
+   * Les lignes plateforme proviennent de `platform_role_assignments`;
+   * les lignes organisationnelles partent du `membership_id` de
+   * `access_grants`, puis vérifient l'état du membership, les dates de
+   * validité et la cohérence du scope du rôle. L'appelant doit être une
+   * route plateforme autorisée par `platform.manage_users`; les policies
+   * dédiées de lecture permettent alors cette projection sans désactiver la RLS.
+   *
+   * @param ctx Contexte tenant de l'administrateur.
+   * @param userId UUID du compte dont les droits effectifs sont consultés.
+   * @returns Une ligne par attribution effective, avec les permissions décrites.
+   */
+  async listEffectiveRolePermissions(
+    ctx: TenantContext,
+    userId: string,
+  ): Promise<UserRolePermissionAssignmentRow[]> {
+    return this.query<UserRolePermissionAssignmentRow>(
+      ctx,
+      `SELECT
+         'platform'::text AS source,
+         pra.id AS "assignmentId",
+         r.id AS "roleId",
+         r.code AS "roleCode",
+         r.label AS "roleLabel",
+         NULL::uuid AS "membershipId",
+         NULL::uuid AS "organizationId",
+         NULL::text AS "organizationName",
+         pra.reason,
+         pra.granted_by AS "grantedBy",
+         grantor.full_name AS "grantedByFullName",
+         pra.granted_at AS "grantedAt",
+         NULL::date::text AS "periodFrom",
+         NULL::date::text AS "periodTo",
+         NULL::timestamptz AS "validUntil",
+         COALESCE((
+           SELECT jsonb_agg(
+                    jsonb_build_object('code', p.code, 'description', p.description)
+                    ORDER BY p.code
+                  )
+             FROM role_permissions rp
+             JOIN permissions p ON p.code = rp.permission_code
+            WHERE rp.role_id = r.id
+              AND p.scope_kind = r.scope_kind
+         ), '[]'::jsonb) AS permissions
+        FROM platform_role_assignments pra
+        JOIN roles r ON r.id = pra.role_id
+        JOIN users grantor ON grantor.id = pra.granted_by
+       WHERE pra.user_id = $1
+         AND pra.revoked_at IS NULL
+         AND r.scope_kind = 'platform'
+         AND r.is_system = TRUE
+
+       UNION ALL
+
+      SELECT
+         'organization'::text AS source,
+         ag.id AS "assignmentId",
+         r.id AS "roleId",
+         r.code AS "roleCode",
+         r.label AS "roleLabel",
+         m.id AS "membershipId",
+         o.id AS "organizationId",
+         COALESCE(NULLIF(o.trade_name, ''), o.legal_name) AS "organizationName",
+         NULL::text AS reason,
+         ag.granted_by AS "grantedBy",
+         grantor.full_name AS "grantedByFullName",
+         ag.granted_at AS "grantedAt",
+         ag.period_from::text AS "periodFrom",
+         ag.period_to::text AS "periodTo",
+         ag.valid_until AS "validUntil",
+         COALESCE((
+           SELECT jsonb_agg(
+                    jsonb_build_object('code', p.code, 'description', p.description)
+                    ORDER BY p.code
+                  )
+             FROM role_permissions rp
+             JOIN permissions p ON p.code = rp.permission_code
+            WHERE rp.role_id = r.id
+              AND p.scope_kind = r.scope_kind
+         ), '[]'::jsonb) AS permissions
+        FROM access_grants ag
+        JOIN organization_memberships m ON m.id = ag.membership_id
+        JOIN organizations o ON o.id = m.organization_id
+        JOIN roles r ON r.id = ag.role_id
+        JOIN users grantor ON grantor.id = ag.granted_by
+       WHERE m.user_id = $1
+         AND m.status = 'active'
+         AND ag.status = 'active'
+         AND (ag.valid_until IS NULL OR ag.valid_until > now())
+         AND (ag.period_from IS NULL OR ag.period_from <= CURRENT_DATE)
+         AND (ag.period_to IS NULL OR ag.period_to >= CURRENT_DATE)
+         AND r.scope_kind = 'organization'
+         AND (r.organization_id = m.organization_id
+              OR (r.organization_id IS NULL AND r.is_system))
+       ORDER BY source, "organizationName" NULLS FIRST, "roleLabel", "grantedAt" DESC`,
+      [userId],
+    );
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -366,15 +804,7 @@ export class UsersRepository extends SqlRepository {
     if (dto.fullName !== undefined) {
       sets.push(`full_name = ${addParam(dto.fullName)}`);
     }
-    if (dto.email !== undefined) {
-      sets.push(`email = ${addParam(dto.email)}`);
-      // Toute modification d'email invalide la vérification précédente.
-      sets.push(`email_verified_at = NULL`);
-    }
-    if (dto.phoneE164 !== undefined) {
-      sets.push(`phone_e164 = ${addParam(dto.phoneE164)}`);
-      sets.push(`phone_verified_at = NULL`);
-    }
+
     if (dto.locale !== undefined) {
       sets.push(`locale = ${addParam(dto.locale)}`);
     }
@@ -394,6 +824,108 @@ export class UsersRepository extends SqlRepository {
         RETURNING ${SELECT_COLUMNS}`,
       params,
     );
+  }
+
+  /**
+   * Met à jour la valeur de contact (`email` OU `phone_e164`) d'un
+   * utilisateur ET positionne le `*_verified_at` correspondant à
+   * `now()` — le contact a été vérifié par le flow `contact_change`
+   * (code OTP reçu sur la nouvelle valeur + challenge consommé).
+   *
+   * **Séquence interne (2 queries)** :
+   *   1. `SELECT email, phone_e164` — lecture de l'ANCIENNE valeur
+   *      (pour la notification à l'ancien contact + audit).
+   *   2. `UPDATE users SET <channel> = $1, <channel>_verified_at =
+   *      now(), updated_at = now() WHERE id = $2` — écriture atomique.
+   *
+   * ⚠️ **Unicité re-vérifiée** — même si `RequestContactChangeUseCase`
+   *    a vérifié `findByEmail`/`findByPhone` avant de créer le
+   *    challenge, une course entre 2 changements simultanés sur le
+   *    même email peut se produire (rare — 2 comptes différents
+   *    demandant le même newEmail en parallèle). La contrainte
+   *    `users_email_key` / `users_phone_key` protège (SQLSTATE
+   *    23505 → remonté au caller comme `409 auth.email_taken`).
+   *    **On ne cache PAS ce cas** — c'est le caller qui décide.
+   *
+   * ⚠️ **Pas de `FOR UPDATE`** — le challenge est déjà consommé
+   *    (via `challenges.consumeIfActive`), donc aucun autre flow
+   *    contact-change ne peut tourner pour cet user jusqu'à nouvelle
+   *    demande. La race est gérée par la contrainte UNIQUE.
+   *
+   * ⚠️ **`oldValue` peut être `null`** — un compte créé uniquement
+   *    par téléphone (email = null) changeant son phone aura
+   *    `oldValue === phone_e164` (non-null) ; un compte changeant
+   *    d'email aura `oldValue === email` (non-null si compte
+   *    email+mobile, null si compte phone-only changeant phone vers
+   *    ... impossible car `RequestContactChangeUseCase` refuse si
+   *    `newValue === currentValue`).
+   *
+   * ⚠️ **RLS** — `ctx.userId` doit être défini (self-service ou
+   *    admin). Le caller passe `{ ...ctx, userId: targetUserId }`
+   *    pour les flows publics (Mode B verify token).
+   *
+   * @param ctx       Contexte tenant (RLS — `ctx.userId` doit
+   *                  correspondre à `userId`).
+   * @param userId    UUID de `users.id`.
+   * @param channel   `'email'` ou `'phone'`.
+   * @param newValue  Nouvelle valeur (déjà normalisée : lowercase
+   *                  pour email, E.164 pour phone).
+   * @returns `{ oldValue }` — l'ancienne valeur (pour la
+   *          notification `email-change-confirmed` / audit).
+   *
+   * @throws `Error` — si l'utilisateur n'existe pas (bug de câblage
+   *         — ne devrait jamais arriver après un challenge consommé).
+   *
+   * @example Verify contact change
+   *   ```ts
+   *   const { oldValue } = await this.usersRepo.updateContactValue(
+   *     { ...ctx, userId }, userId, channel, newValue,
+   *   );
+   *   await this.notifyOldContact({ userId, channel, oldValue, newValue });
+   *   ```
+   */
+  async updateContactValue(
+    ctx: TenantContext,
+    userId: string,
+    channel: 'email' | 'phone',
+    newValue: string,
+  ): Promise<{ oldValue: string | null }> {
+    // ── 1. Lire l'ancienne valeur ────────────────────────────────────
+    const old = await this.queryOne<{
+      email: string | null;
+      phone_e164: string | null;
+    }>(ctx, `SELECT email, phone_e164 FROM users WHERE id = $1`, [userId]);
+
+    if (!old) {
+      throw new Error(`users.updateContactValue: user ${userId} introuvable`);
+    }
+
+    const oldValue = channel === 'email' ? old.email : old.phone_e164;
+
+    // ── 2. UPDATE atomique selon le canal ────────────────────────────
+    if (channel === 'email') {
+      await this.execute(
+        ctx,
+        `UPDATE users
+            SET email = $1,
+                email_verified_at = now(),
+                updated_at = now()
+          WHERE id = $2`,
+        [newValue, userId],
+      );
+    } else {
+      await this.execute(
+        ctx,
+        `UPDATE users
+            SET phone_e164 = $1,
+                phone_verified_at = now(),
+                updated_at = now()
+          WHERE id = $2`,
+        [newValue, userId],
+      );
+    }
+
+    return { oldValue };
   }
 
   /**

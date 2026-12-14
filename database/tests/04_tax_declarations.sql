@@ -106,6 +106,13 @@ UPDATE organizations SET require_declaration_review = true WHERE id = '00000000-
 SET app.user_id = '00000000-0000-0000-0000-0000000000a3';
 INSERT INTO declaration_cases (id, organization_id, reference, obligation_id, calculation_id, created_by) VALUES ('00000000-0000-0000-0000-000000000da1', '00000000-0000-0000-0000-00000000000a', 'DCL-2026-009', '00000000-0000-0000-0000-000000000b11', '00000000-0000-0000-0000-000000000ca1', '00000000-0000-0000-0000-0000000000a3');
 SELECT pg_temp.expect_true('review requirement is copied from the organization', (SELECT review_required FROM declaration_cases WHERE id = '00000000-0000-0000-0000-000000000da1'));
+SELECT pg_temp.expect_true('declaration authority is copied from the primary organization authority', (
+  SELECT dc.tax_authority_id = oa.authority_id
+    FROM declaration_cases dc
+    JOIN organization_authorities oa
+      ON oa.organization_id = dc.organization_id AND oa.is_primary
+   WHERE dc.id = '00000000-0000-0000-0000-000000000da1'
+));
 SELECT pg_temp.expect_error('one active declaration per obligation', $q$
   INSERT INTO declaration_cases (organization_id, reference, obligation_id, created_by) VALUES ('00000000-0000-0000-0000-00000000000a', 'DCL-2026-010', '00000000-0000-0000-0000-000000000b11', '00000000-0000-0000-0000-0000000000a3')
 $q$, '23505');
@@ -168,10 +175,31 @@ SELECT pg_temp.expect_true('overview flags overdue obligations without a filing'
 SELECT pg_temp.expect_true('overview does not flag a completed obligation', (SELECT NOT is_overdue FROM v_obligations_overview WHERE obligation_id = '00000000-0000-0000-0000-000000000b11'));
 SELECT pg_temp.expect_ok('regime assignment', $q$
   INSERT INTO tax_regimes (id, code, label) VALUES ('00000000-0000-0000-0000-000000000a11', 'fixture_regime', 'Fixture regime');
-  INSERT INTO organization_regime_assignments (organization_id, regime_id, valid_during, source) VALUES ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-000000000a11', '[2026-01-01,2027-01-01)', 'declared_by_user')
+  INSERT INTO organization_regime_assignments (organization_authority_id, regime_id, valid_during, source)
+  SELECT id, '00000000-0000-0000-0000-000000000a11', '[2026-01-01,2027-01-01)', 'declared_by_user'
+    FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000a' AND is_primary
 $q$);
+SELECT pg_temp.expect_ok('different regimes may overlap for one authority', $q$
+  INSERT INTO tax_regimes (id, code, label, authority_kind)
+  VALUES ('00000000-0000-0000-0000-000000000a12', 'fixture_regime_two', 'Fixture regime two', 'tax');
+  INSERT INTO organization_regime_assignments (organization_authority_id, regime_id, valid_during, source)
+  SELECT oa.id, '00000000-0000-0000-0000-000000000a12', '[2026-01-01,2027-01-01)', 'declared_by_user'
+    FROM organization_authorities oa
+   WHERE oa.organization_id = '00000000-0000-0000-0000-00000000000a' AND oa.is_primary
+$q$);
+SELECT pg_temp.expect_error('a social-security regime cannot use a tax authority', $q$
+  INSERT INTO organization_regime_assignments (organization_authority_id, regime_id, valid_during, source)
+  SELECT oa.id, regime.id, '[2026-01-01,2027-01-01)', 'declared_by_user'
+    FROM organization_authorities oa
+    JOIN tax_regimes regime ON regime.code = 'cm_cnps_general'
+   WHERE oa.organization_id = '00000000-0000-0000-0000-00000000000a' AND oa.is_primary
+$q$, '23514');
 SELECT pg_temp.expect_error('regime periods cannot overlap', $q$
-  INSERT INTO organization_regime_assignments (organization_id, regime_id, valid_during, source) VALUES ('00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-000000000a11', '[2026-06-01,2027-06-01)', 'declared_by_user')
+  INSERT INTO organization_regime_assignments (organization_authority_id, regime_id, valid_during, source)
+  SELECT id, '00000000-0000-0000-0000-000000000a11', '[2026-06-01,2027-06-01)', 'declared_by_user'
+    FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000a' AND is_primary
 $q$, '23P01');
 
 ROLLBACK;

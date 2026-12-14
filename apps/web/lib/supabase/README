@@ -1,0 +1,121 @@
+# Réponse directe : NON, ne construis pas le client Supabase frontend.
+
+Le backend est déjà l'unique porte vers Supabase (Storage + service_role). Construire un client frontend créerait une **2ᵉ porte** qui contourne toutes les garanties de l'architecture actuelle.
+
+---
+
+## Analyse des 6 cas d'usage possibles
+
+| Cas d'usage | Ce que ferait le client frontend | Verdict | Pourquoi |
+|---|---|---|---|
+| **1. Upload Storage direct** (browser → Supabase) | `supabase.storage.from('guc-documents').upload(key, file)` | ❌ **Interdit** | 2 étapes (upload + `POST /v1/documents`) → risque d'**orphan file** si le 2ᵉ échoue. Backend actuel = atomique (stream → Storage → row `documents`). De plus, l'`anon_key` + policies Storage à écrire = 2× plus de surface d'attaque. |
+| **2. Signed URL direct** (browser → Storage pour générer) | `supabase.storage.from('guc-documents').createSignedUrl(key)` | ❌ **Trou de sécurité** | Contourne la vérification `documents.scan_status = 'clean'` (fait par le use-case `signed-download-url`) ET la permission RLS sur `documents`. N'importe qui avec la `storage_key` pourrait télécharger n'importe quel document. |
+| **3. Supabase Auth** | `supabase.auth.signInWithPassword()`, `getSession()`, etc. | ❌ **Hors scope** | L'auth est **locale** (`users` + `user_sessions` + TOTP + OAuth home-made). D-017 non tranchée (auth Supabase = V2+). Backend ne crée PAS de JWT Supabase. |
+| **4. Realtime** | `supabase.channel('invoices').on(...)` | ❌ **Pas utilisé** | Aucune table n'est abonnée en realtime V1. Les updates passent par refetch React Query. |
+| **5. Requêtes DB directes** | `supabase.from('invoices').select()` | ❌ **Complètement incompatible** | RLS policies (migration 0011) supposent `app.user_id` set par le backend via `SET LOCAL` avant chaque requête. Un frontend ne le set pas → **RLS deny tout** (au mieux) ou fuite (au pire). De plus : bypass business logic, audit_events, rate limiting, Idempotency-Key. |
+| **6. Edge Functions** | `supabase.functions.invoke()` | ❌ **Pas utilisé** | Aucune edge function dans le projet. |
+
+---
+
+## L'architecture actuelle — pourquoi elle est correcte
+
+```
+┌──────────┐   HTTP   ┌──────────────────────┐   SDK    ┌────────────┐
+│ Frontend │ ───────► │  API NestJS          │ ───────► │ Supabase   │
+│ (Next.js)│          │  service_role        │          │ Storage    │
+│          │ ◄─────── │  StorageService      │ ◄─────── │ (privé)    │
+└──────────┘  URLs    │  + validation        │  stream  │            │
+                      │  + RLS               │          │            │
+                      │  + scan_status       │          │            │
+                      │  + audit             │          │            │
+                      └──────────────────────┘          └────────────┘
+```
+
+**3 garanties impossibles à reproduire côté client** :
+1. **Permission + scan_status** avant génération d'URL signée (`signed-download-url.use-case.ts`)
+2. **Atomique** upload + row `documents` (une seule requête, un seul `POST /v1/documents`)
+3. **Audit** `audit_events` sur chaque accès document
+
+Le client Supabase frontend supprimerait les 3.
+
+---
+
+## Ce dont le frontend a VRAIMENT besoin (déjà couvert)
+
+| Besoin | Couvert par | Détail |
+|---|---|---|
+| Afficher logo org / avatar / image produit | `<img src={org.logoUrl}>` | Le backend renvoie **l'URL complète** (`logo_url`, `avatar_url`, `catalog_item_images.url`) — déjà whitelistée dans `next.config.ts → images.remotePatterns` |
+| Télécharger un document | `http.get('/v1/documents/:id/download-url')` → `{ url }` → `window.open(url)` | Le backend retourne une URL signée **après** avoir vérifié permission + scan_status |
+| Uploader un document | `http.post('/v1/documents', formData)` | Streamé en mémoire constante, atomique avec la row DB |
+| Uploader une image catalogue | `http.post('/v1/marketplace/catalog-items/:id/images', { url: '<URL signée reçue du backend>' })` | Upload via `/v1/documents` puis rattachement |
+
+**Aucun de ces 4 flows n'a besoin du SDK Supabase** — il faut juste `fetch` (déjà dans `lib/api/client.ts`).
+
+---
+
+## Recommandation
+
+### ❌ NE PAS créer
+```bash
+apps/web/lib/supabase/client.ts
+apps/web/lib/supabase/server.ts
+apps/web/lib/supabase/middleware.ts
+```
+
+### ❌ NE PAS ajouter dans `apps/web/package.json`
+```json
+"@supabase/supabase-js": "..."   // +~50KB bundle pour zéro usage
+```
+
+### ✅ GARDER les 2 variables d'env
+```env
+# apps/web/.env.example
+NEXT_PUBLIC_SUPABASE_URL=https://PROJECT.supabase.co   # ← pour next.config.ts images.remotePatterns
+NEXT_PUBLIC_SUPABASE_ANON_KEY=                          # ← pour V2 (realtime, si besoin)
+```
+
+`NEXT_PUBLIC_SUPABASE_URL` a une **vraie** utilité côté frontend (config `next/image`), sans SDK :
+
+```ts
+// next.config.ts
+import { env } from './lib/types/env';
+
+export default {
+  images: {
+    remotePatterns: [
+      { protocol: 'https', hostname: new URL(env.NEXT_PUBLIC_SUPABASE_URL).hostname },
+    ],
+  },
+};
+```
+
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` = **placeholder V2** — inutilisé aujourd'hui, mais présent pour éviter un changement d'env plus tard.
+
+---
+
+## Quand reconsidérer ?
+
+Créer les 3 fichiers Supabase frontend **UNIQUEMENT SI** :
+
+| Déclencheur | Ce qu'on ajoute |
+|---|---|
+| **D-017 tranchée** → migration vers Supabase Auth | `client.ts` + `server.ts` + `middleware.ts` (pattern `@supabase/ssr`) |
+| **Realtime nécessaire** (notifications live, dashboards temps réel) | `client.ts` uniquement |
+| **Upload > 100 MB** (vidéo, gros PDF) avec nécessité UX de progression fine → signed upload URLs | `server.ts` (génération URL d'upload) + `client.ts` (upload direct) — refactor backend nécessaire |
+
+Aucun de ces 3 déclencheurs n'est présent en V1.
+
+---
+
+## Récap
+
+| Question | Réponse |
+|---|---|
+| Faut-il créer les 3 fichiers Supabase frontend ? | **Non** |
+| Faut-il installer `@supabase/supabase-js` ? | **Non** |
+| Les variables d'env existent déjà dans `env.ts` → à supprimer ? | **Non**, garder (`NEXT_PUBLIC_SUPABASE_URL` pour `next.config.ts`, anon key en placeholder V2) |
+| Le frontend peut-il afficher les documents/avatars/images ? | **Oui**, via les URLs que le backend renvoie déjà |
+| Le frontend peut-il uploader ? | **Oui**, via `POST /v1/documents` (atomique) |
+| Est-ce que c'est un "manque" de ne pas avoir le SDK ? | **Non**, c'est la **bonne** décision architecturale |
+
+**Action** : supprimer les 3 stubs `apps/web/lib/supabase/*.ts` du plan 4.3 et passer directement à `lib/hooks/`.

@@ -74,10 +74,14 @@ BEGIN
 
   INSERT INTO organizations (id, kind, legal_name, trade_name, sector, city, region, verification_status, verified_at, require_declaration_review, created_by)
   VALUES (v_org, 'individual', 'Amina Nguemo', 'Atelier Nguemo Couture', 'Couture et confection', 'Douala', 'Littoral', 'to_complete', NULL, true, v_amina);
+  INSERT INTO organization_authorities (organization_id, authority_id, is_primary)
+  SELECT v_org, id, true FROM tax_authorities WHERE code = 'cm_dgi';
   UPDATE organizations SET verification_status = 'in_verification' WHERE id = v_org;
   UPDATE organizations SET verification_status = 'verified', verified_at = now() WHERE id = v_org;
-  INSERT INTO organization_identifiers (organization_id, scheme_code, value, verification_result, verification_source, verified_at, is_primary)
-  VALUES (v_org, 'cm_niu', 'P099912345601D', 'verified', 'manual_review', now(), true);
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value, verification_result, verification_source, verified_at, is_primary)
+  SELECT id, 'cm_niu', 'P099912345601D', 'verified', 'manual_review', now(), true
+    FROM organization_authorities
+   WHERE organization_id = v_org AND is_primary;
   INSERT INTO organization_verifications (organization_id, check_type, result, source, checked_by, details)
   VALUES (v_org, 'niu', 'verified', 'manual_review', v_marie, '{"note":"démonstration"}');
 

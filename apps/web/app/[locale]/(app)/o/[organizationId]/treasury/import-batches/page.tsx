@@ -17,17 +17,28 @@
  *
  * Migrations d'origine : 0017_treasury_ledger
  */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
+import { DemoImportBatchesPage } from '@/components/treasury/demo-treasury';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
 export default async function ListPage({
+  params,
   searchParams,
 }: {
+  params: Promise<{ organizationId: string }>;
   searchParams: Promise<{ limit?: string; cursor?: string }>;
 }) {
   await searchParams;
+  const { organizationId } = await params;
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    return <DemoImportBatchesPage organizationId={organizationId} />;
+  }
+
   return (
     <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">import-batches</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+      <h1 className="text-2xl font-semibold">Lots d’import</h1>
+      <p className="text-muted-foreground text-sm">
+        Les imports réels seront chargés depuis le service de trésorerie.
+      </p>
     </main>
   );
 }

@@ -41,8 +41,8 @@ export function KpiCard({ label, value, trend, subtitle, href }: KpiCardProps) {
             <span
               className={cn(
                 'flex items-center gap-0.5 text-xs font-medium',
-                trend > 0 && 'text-emerald-600 dark:text-emerald-400',
-                trend < 0 && 'text-red-600 dark:text-red-400',
+                trend > 0 && 'text-success',
+                trend < 0 && 'text-error',
                 trend === 0 && 'text-muted-foreground',
               )}
             >

@@ -20,12 +20,34 @@
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../../database/database.module';
 import { CommonModule } from '../../common/common.module';
+import { EmployeesController } from './employees/employees.controller';
+import { EmployeesRepository } from './employees/employees.repository';
+import { EmployeesService } from './employees/employees.service';
+import { PayrollLinesController } from './payroll-lines/payroll-lines.controller';
+import { PayrollLinesRepository } from './payroll-lines/payroll-lines.repository';
+import { PayrollLinesService } from './payroll-lines/payroll-lines.service';
+import { PayrollRunsController } from './payroll-runs/payroll-runs.controller';
+import { PayrollRunsRepository } from './payroll-runs/payroll-runs.repository';
+import { PayrollRunsService } from './payroll-runs/payroll-runs.service';
+import { FinalizePayrollRunUseCase } from './use-cases/finalize-payroll-run.use-case';
 
 /** Module Payroll — providers/controllers à déclarer. */
 @Module({
   imports: [DatabaseModule, CommonModule],
-  providers: [],
-  controllers: [],
+  providers: [
+    EmployeesRepository,
+    EmployeesService,
+    PayrollLinesRepository,
+    PayrollLinesService,
+    FinalizePayrollRunUseCase,
+    PayrollRunsRepository,
+    PayrollRunsService,
+  ],
+  controllers: [
+    EmployeesController,
+    PayrollLinesController,
+    PayrollRunsController,
+  ],
   exports: [],
 })
 export class PayrollModule {}

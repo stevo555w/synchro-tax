@@ -9,8 +9,6 @@
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
 
--- Énumération declaration kind : original, amending.
-CREATE TYPE declaration_kind AS ENUM ('original','amending');
 
 ALTER TABLE declaration_cases
   ADD COLUMN kind declaration_kind NOT NULL DEFAULT 'original',

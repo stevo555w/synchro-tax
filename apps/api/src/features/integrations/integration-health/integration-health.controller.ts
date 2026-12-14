@@ -1,32 +1,26 @@
 /**
- * Rôle : Contrôleur HTTP de `integration_health` sous /v1/organizations/:organizationId/integration-health. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
+ * Rôle : prototype non activé d’une lecture plateforme de `integration_health`.
  *
- * Dépend de :
- *   - apps/api/src/features/integrations/integration-health/integration-health.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
+ * Contrat futur : `GET /v1/platform/integrations/providers/:providerId/connections/:connectionId/capabilities/:capabilityId/health`.
+ * La table a une seule ligne par capacité et l’état est géré par les use cases/disjoncteurs;
+ * aucun CRUD générique, création, modification ni suppression directe n’est prévu.
  *
- * Ressources DB touchées : integration_health
+ * Accès futur : `platform.manage_integrations`. La santé est liée à une capacité globale, pas à
+ * l’organisation qui déclenche éventuellement une route. Ne pas exposer les diagnostics sensibles
+ * aux utilisateurs tenant.
  *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *
- * À respecter :
- *   - Permission lecture : organization.read · écriture : integrations.manage.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0015_integration_routing
+ * Le contrôleur n’est pas enregistré et ses routes sont des squelettes. DTO de lecture,
+ * documentation OpenAPI et tests : `apps/api/src/features/integrations/README.md`.
+ * Migration : 0015.
  */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
 import { IntegrationHealthService } from './integration-health.service';
@@ -39,7 +33,7 @@ import { OrganizationGuard } from '../../../common/guards/organization.guard';
  * Permissions vérifiées côté serveur (jamais l'UI).
  */
 @ApiTags('integrations/integration-health')
-@Controller('v1/integrations/integration-health')
+@Controller('integrations/integration-health')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class IntegrationHealthController {
   constructor(private readonly svc: IntegrationHealthService) {}
@@ -54,7 +48,7 @@ export class IntegrationHealthController {
   /** Détail par ID. */
   @Get(':id')
   @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
+  async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.svc.findById({} as never, id);
   }
 }

@@ -40,10 +40,10 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { hash as argon2Hash, verify as argon2Verify } from '@node-rs/argon2';
 
 /**
- * Longueur minimale d'un mot de passe. 12 = recommandation ANSSI 2023
- * pour les applications grand public, NIST SP 800-63B niveau AAL2.
+ * Longueur minimale d'un mot de passe, conformément au minimum demandé
+ * pour les comptes GUC.
  */
-const MIN_LENGTH = 12;
+const MIN_LENGTH = 8;
 
 /**
  * Longueur maximale. 128 couvre l'usage courant des gestionnaires de
@@ -109,7 +109,7 @@ export class PasswordService {
    * Vérifie qu'un mot de passe respecte la politique GUC.
    *
    * Politique (alignée OWASP + NIST SP 800-63B) :
-   *   - Longueur : 12 à 128 caractères
+   *   - Longueur : 8 à 128 caractères
    *   - Au moins 1 majuscule, 1 minuscule, 1 chiffre, 1 caractère spécial
    *
    * ⚠️ Les caractères spéciaux acceptés sont tous ceux qui ne sont ni
@@ -138,7 +138,7 @@ export class PasswordService {
       status: 400,
       detail:
         'Le mot de passe ne respecte pas la politique de sécurité ' +
-        '(12–128 caractères, minuscule, majuscule, chiffre, caractère spécial).',
+        '(8–128 caractères, minuscule, majuscule, chiffre, caractère spécial).',
       code: 'auth.password_weak',
       errors: violations.map((v) => ({
         path: 'password',

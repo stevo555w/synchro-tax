@@ -67,6 +67,7 @@ describe('DevicesService', () => {
       findCurrentDeviceId: vi.fn(),
       countActiveSessionsByDeviceIds: vi.fn(),
       create: vi.fn(),
+      ensureForLogin: vi.fn(),
       update: vi.fn(),
       touchLastSeen: vi.fn(),
       revoke: vi.fn(),
@@ -79,6 +80,88 @@ describe('DevicesService', () => {
     service = new DevicesService(repo as never);
   });
 
+  describe('ensureForLogin', () => {
+    it('reconnaît un appareil actif sans le recréer', async () => {
+      repo.ensureForLogin.mockResolvedValue({
+        ...makeDevice({ id: 'registered-device-id' }),
+        created: false,
+      });
+
+      const result = await service.ensureForLogin(
+        makeCtx(),
+        'user-uuid',
+        'device-uuid',
+      );
+
+      expect(result).toEqual({
+        deviceId: 'registered-device-id',
+        isNew: false,
+      });
+      expect(repo.ensureForLogin).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          userId: 'user-uuid',
+          clientDeviceId: 'device-uuid',
+          activeLimit: 10,
+        }),
+      );
+    });
+
+    it('enregistre un nouvel appareil dans la limite', async () => {
+      repo.ensureForLogin.mockResolvedValue({
+        ...makeDevice({ id: 'registered-device-id' }),
+        created: true,
+      });
+
+      const result = await service.ensureForLogin(
+        makeCtx(),
+        'user-uuid',
+        'device-uuid',
+      );
+
+      expect(result).toEqual({
+        deviceId: 'registered-device-id',
+        isNew: true,
+      });
+      expect(repo.ensureForLogin).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          clientDeviceId: 'device-uuid',
+          userId: 'user-uuid',
+          platform: 'web',
+          activeLimit: 10,
+        }),
+      );
+    });
+
+    it('déduplique deux inscriptions simultanées du même navigateur', async () => {
+      repo.ensureForLogin.mockResolvedValue({
+        ...makeDevice({ id: 'registered-device-id' }),
+        created: false,
+      });
+
+      const result = await service.ensureForLogin(
+        makeCtx(),
+        'user-uuid',
+        'device-uuid',
+      );
+
+      expect(result).toEqual({
+        deviceId: 'registered-device-id',
+        isNew: false,
+      });
+    });
+
+    it('refuse le nouvel appareil si la limite est atteinte', async () => {
+      repo.ensureForLogin.mockResolvedValue(null);
+
+      await expect(
+        service.ensureForLogin(makeCtx(), 'user-uuid', 'device-uuid'),
+      ).rejects.toThrow(ConflictException);
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+  });
+
   // ══════════════════════════════════════════════════════════════════════════
   // listForUser
   // ══════════════════════════════════════════════════════════════════════════
@@ -86,7 +169,7 @@ describe('DevicesService', () => {
   describe('listForUser', () => {
     it('marque isCurrent=true sur le device de la session courante', async () => {
       repo.listForUser.mockResolvedValue([
-        makeDevice({ id: 'd1' }),
+        makeDevice({ id: 'd1', userAgent: 'Chrome/131.0.0.0' }),
         makeDevice({ id: 'd2' }),
       ]);
       repo.findCurrentDeviceId.mockResolvedValue('d1');
@@ -104,6 +187,7 @@ describe('DevicesService', () => {
       expect(result).toHaveLength(2);
       expect(result[0].isCurrent).toBe(true);
       expect(result[0].activeSessionsCount).toBe(2);
+      expect(result[0].userAgent).toBe('Chrome/131.0.0.0');
       expect(result[1].isCurrent).toBe(false);
       expect(result[1].activeSessionsCount).toBe(0);
     });

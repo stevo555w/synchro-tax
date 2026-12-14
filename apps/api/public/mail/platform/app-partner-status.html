@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="{{locale}}" dir="{{direction}}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="color-scheme" content="light" />
+  <title>{{subject}}</title>
+</head>
+<body style="margin:0;background:#f3f6fb;font-family:Arial,Helvetica,sans-serif;color:#102a43">
+  <div style="display:none;max-height:0;overflow:hidden">{{badge}} · {{appName}}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f6fb;padding:32px 12px">
+    <tr><td align="center">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border:1px solid #dce5ef;border-radius:16px;overflow:hidden">
+        <tr><td align="center" style="padding:20px;background:#123b63"><a href="{{appUrl}}"><img src="{{logoUrl}}" alt="{{appName}}" width="140" height="48" style="display:block;border:0" /></a></td></tr>
+        <tr><td style="padding:36px 32px;border-top:4px solid #2878b8">
+          <p style="display:inline-block;margin:0 0 18px;padding:7px 13px;border-radius:20px;background:#eaf3fb;color:#2878b8;font-size:12px;font-weight:bold">{{badge}}</p>
+          <h1 style="margin:0 0 20px;color:#102a43;font-size:26px;line-height:1.25">{{title}}</h1>
+          <p style="margin:0 0 14px;color:#334155;font-size:15px;line-height:1.7">{{greeting}}</p>
+          <p style="margin:0 0 26px;color:#334155;font-size:15px;line-height:1.7">{{body}}</p>
+          <p style="margin:0 0 28px"><a href="{{ctaUrl}}" style="display:inline-block;padding:13px 22px;border-radius:8px;background:#2878b8;color:#fff;font-size:14px;font-weight:bold;text-decoration:none">{{ctaLabel}}</a></p>
+          <p style="margin:0;color:#64748b;font-size:12px;line-height:1.6">{{footer}}</p>
+        </td></tr>
+        <tr><td style="padding:16px 32px;background:#f8fafc;color:#94a3b8;font-size:11px;text-align:center">© {{year}} {{appFullName}}</td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

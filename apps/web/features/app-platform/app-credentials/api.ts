@@ -1,27 +1,12 @@
-/**
- * Rôle : Appels API pour `app_credentials` : liste, détail, création, modification.
- *
- * Dépend de :
- *   - apps/web/lib/api/client.ts
- *
- * Ressources DB touchées : app_credentials
- *
- * À implémenter :
- *   - export async function listAppCredentials()
- *   - export async function getAppCredentials(id: string)
- *   - export async function createAppCredentials(dto)
- *   - export async function updateAppCredentials(id, dto)
- *
- * À respecter :
- *   - Utiliser fetch typé depuis lib/api/client.ts.
- *   - Jamais de logique métier ici — seulement appels HTTP.
- *
- * Migrations d'origine : 0020_app_platform
- */
-// api — squelette de module TS.
-// Voir le rôle ci-dessus pour les fonctions à implémenter.
+import { http } from '@/lib/api/client';
+import type { PlatformAppCredential } from '../app-listings/api';
 
-/** Stub : à remplacer par l'implémentation réelle. */
-export function notImplemented(): never {
-  throw new Error('Not implemented: api');
-}
+const root = '/v1/platform/app-platform/app-credentials';
+
+export const appCredentialsApi = {
+  list: (limit = 200) => http.get<PlatformAppCredential[]>(`${root}?limit=${limit}`),
+  get: (id: string) =>
+    http.get<PlatformAppCredential & { secret_available: false }>(
+      `${root}/${encodeURIComponent(id)}`,
+    ),
+};

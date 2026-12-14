@@ -1,35 +1,27 @@
-/**
- * Rôle : Page détail de `documents`. Affiche la ligne, son historique (audit_timeline) et les actions autorisées selon les permissions.
- *
- * Dépend de :
- *   - apps/web/features/documents/documents/api.ts
- *   - apps/web/components/common/audit-timeline.tsx
- *
- * Ressources DB touchées : documents
- *
- * À implémenter :
- *   - export default async function DocumentsDetailPage({ params })
- *
- * À respecter :
- *   - Vérifier côté serveur que l'utilisateur a bien accès à cette ressource.
- *   - Afficher Not Found si la ressource n'existe pas OU n'est pas accessible (ne jamais révéler l'existence).
- *
- * Migrations d'origine : 0004_accounting
- */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
-export default async function DetailPage({
+import { notFound } from 'next/navigation';
+
+import { DemoDocumentDetail } from '@/components/documents/demo-documents';
+import { demoDocuments } from '@/features/documents/demo-data';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
+export default async function DocumentDetailPage({
   params,
 }: {
-  params: Promise<{ locale: string; organizationId?: string; id: string }>;
+  params: Promise<{ organizationId: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { organizationId, id } = await params;
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    const document = demoDocuments.find((item) => item.id === id);
+    if (!document) notFound();
+    return <DemoDocumentDetail organizationId={organizationId} document={document} />;
+  }
+
   return (
     <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
+      <h1 className="text-2xl font-semibold">Detail du document</h1>
+      <p className="text-muted-foreground mt-2 text-sm">
+        Le fichier sera charge depuis le stockage securise.
+      </p>
     </main>
   );
 }

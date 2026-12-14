@@ -8,6 +8,7 @@ DROP INDEX IF EXISTS user_sessions_live_idx;
 DROP INDEX IF EXISTS verification_challenges_active_idx;
 DROP INDEX IF EXISTS users_phone_key;
 DROP INDEX IF EXISTS users_email_key;
+DROP TABLE IF EXISTS user_identity_providers CASCADE;
 DROP TABLE IF EXISTS user_sessions CASCADE;
 DROP TABLE IF EXISTS verification_challenges CASCADE;
 DROP TABLE IF EXISTS user_consents CASCADE;

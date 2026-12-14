@@ -19,12 +19,15 @@
  *     d'organisation sans autre garde.
  *   - Les guards vérifient `IS_PUBLIC_KEY` via `Reflector.getAllAndOverride` :
  *     la métadonnée de la méthode gagne sur celle de la classe.
+ *   - `@SkipOptionalSession()` s'ajoute à une route publique telle que
+ *     `/health/*` pour empêcher toute lookup DB depuis un cookie facultatif.
  */
 
 import { SetMetadata } from '@nestjs/common';
 
 /** Clé de métadonnée lue par tous les guards. Préfixe `guc:` = pas de collision. */
 export const IS_PUBLIC_KEY = 'guc:is-public' as const;
+export const SKIP_OPTIONAL_SESSION_KEY = 'guc:skip-optional-session' as const;
 
 /**
  * Marque une route ou un controller comme public (sans authentification).
@@ -42,3 +45,10 @@ export const IS_PUBLIC_KEY = 'guc:is-public' as const;
  */
 export const Public = (): MethodDecorator & ClassDecorator =>
   SetMetadata(IS_PUBLIC_KEY, true);
+
+/**
+ * Évite la résolution facultative d'un cookie de session sur une route
+ * publique qui doit rester indépendante de la base de données.
+ */
+export const SkipOptionalSession = (): MethodDecorator & ClassDecorator =>
+  SetMetadata(SKIP_OPTIONAL_SESSION_KEY, true);

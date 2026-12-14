@@ -1,17 +1,19 @@
 /**
- * Rôle : Hooks TanStack Query de auth.
- *
- * Dépend de :
- *   - apps/web/features/auth/api/api.ts
- *
- * À implémenter :
- *   - export const useAuthQuery
- *   - export const useAuthMutation
+ * Rôle : **Barrel principal des hooks auth** — re-exporte tous les
+ * hooks organisés par sous-domaine. Les composants qui ne veulent pas
+ * connaître l'organisation interne importent depuis
+ * `@/features/auth/hooks` (barrel) ; ceux qui veulent taper l'API
+ * exacte peuvent importer depuis le sous-dossier.
  */
-// index — squelette de module TS.
-// Voir le rôle ci-dessus pour les fonctions à implémenter.
 
-/** Stub : à remplacer par l'implémentation réelle. */
-export function notImplemented(): never {
-  throw new Error('Not implemented: index');
-}
+// ── Auth flow (login / register / mfa / logout / refresh / verify / reset)
+export * from './auth';
+
+// ── OAuth (authorize URL / link / unlink / apple-sign-in)
+export * from './oauth';
+
+// ── Me (self-service : profile / devices / mfa-factors / sessions / consents)
+export * from './me';
+
+// ── Platform (admin)
+export * from './platform';

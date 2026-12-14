@@ -18,6 +18,6 @@
 
 1. `supabase init` puis `supabase link`.
 2. `database/scripts/export_supabase.sh`.
-3. `supabase db push`.
+3. `supabase db push --linked --include-all`.
 4. Charger `database/seeds/reference/*.sql`.
 5. Créer le rôle de connexion de l'API et désactiver l'API de données.

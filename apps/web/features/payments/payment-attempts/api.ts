@@ -17,10 +17,32 @@
  *
  * Migrations d'origine : 0008_payments_links
  */
-// api — squelette de module TS.
-// Voir le rôle ci-dessus pour les fonctions à implémenter.
+import { http } from '@/lib/api/client';
 
-/** Stub : à remplacer par l'implémentation réelle. */
-export function notImplemented(): never {
-  throw new Error('Not implemented: api');
-}
+export type PaymentAttemptRecord = {
+  id: string;
+  organization_id: string;
+  purpose: string;
+  declaration_case_id: string | null;
+  provider_id: string;
+  internal_reference: string;
+  amount: string;
+  currency: string;
+  method: string;
+  provider_reference: string | null;
+  status: string;
+  requested_at: string;
+  confirmed_at: string | null;
+};
+
+export const paymentAttemptsApi = {
+  list: (organizationId: string, limit = 50) =>
+    http.get<PaymentAttemptRecord[]>(
+      `/v1/organizations/${organizationId}/payments/payment-attempts`,
+      { query: { limit } },
+    ),
+  get: (organizationId: string, id: string) =>
+    http.get<PaymentAttemptRecord>(
+      `/v1/organizations/${organizationId}/payments/payment-attempts/${id}`,
+    ),
+};

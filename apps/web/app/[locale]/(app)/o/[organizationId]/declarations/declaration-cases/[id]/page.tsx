@@ -16,20 +16,30 @@
  *
  * Migrations d'origine : 0007_tax_declarations
  */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
+import { notFound } from 'next/navigation';
+
+import { DemoDeclarationDetail } from '@/components/declarations/demo-declarations';
+import { demoDeclarations } from '@/features/declarations/demo-data';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
 export default async function DetailPage({
   params,
 }: {
   params: Promise<{ locale: string; organizationId?: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { id, organizationId } = await params;
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    const declaration = demoDeclarations.find((item) => item.id === id);
+    if (!declaration) notFound();
+    return <DemoDeclarationDetail declaration={declaration} organizationId={organizationId} />;
+  }
+
   return (
     <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
+      <h1 className="text-2xl font-semibold">Détail du dossier de déclaration</h1>
+      <p className="text-muted-foreground text-sm">
+        Le dossier réel sera chargé depuis le service fiscal.
+      </p>
     </main>
   );
 }

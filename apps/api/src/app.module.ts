@@ -27,36 +27,38 @@
  */
 
 import { Module } from '@nestjs/common';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 
 import { configuration } from './config/configuration.js';
-import type { AppConfiguration } from './config/configuration.js';
 import { DatabaseModule } from './database/database.module.js';
 import { CommonModule } from './common/common.module.js';
 import { SupabaseModule } from './supabase/supabase.module.js';
-import { ObserveModule } from './observe.js';
+//import { ObserveModule } from './observe.js';
 
 // ── Modules transverses (activent au fur et à mesure) ─────────────────────
 import { AuthModule } from './auth/auth.module.js';
 
 // ── Modules de features (ordre = ordre de dépendance §3.6) ────────────────
 import { AuthModule as AuthFeatureModule } from './features/auth/auth.module.js';
-// import { OrganizationsModule } from './features/organizations/organizations.module.js';
-// import { ReferenceModule } from './features/reference/reference.module.js';
-// import { AccessControlModule } from './features/access-control/access-control.module.js';
-// import { AccountingModule } from './features/accounting/accounting.module.js';
-// import { DocumentsModule } from './features/documents/documents.module.js';
-// import { InvoicingModule } from './features/invoicing/invoicing.module.js';
-// import { TaxModule } from './features/tax/tax.module.js';
-// import { DeclarationsModule } from './features/declarations/declarations.module.js';
-// import { PaymentsModule } from './features/payments/payments.module.js';
-// import { LedgerModule } from './features/ledger/ledger.module.js';
-// import { TreasuryModule } from './features/treasury/treasury.module.js';
-// import { PayrollModule } from './features/payroll/payroll.module.js';
+import { OrganizationsModule } from './features/organizations/organizations.module.js';
+import { ReferenceModule } from './features/reference/reference.module.js';
+import { AccessControlModule } from './features/access/access-control.module.js';
+import { AccountingModule } from './features/accounting/accounting.module.js';
+import { DocumentsModule } from './features/documents/documents.module.js';
+import { InvoicingModule } from './features/invoicing/invoicing.module.js';
+import { TaxModule } from './features/tax/tax.module.js';
+import { DeclarationsModule } from './features/declarations/declarations.module.js';
+import { PaymentsModule } from './features/payments/payments.module.js';
+import { LedgerModule } from './features/ledger/ledger.module.js';
+import { TreasuryModule } from './features/treasury/treasury.module.js';
+import { PayrollModule } from './features/payroll/payroll.module.js';
 import { IntegrationsModule } from './features/integrations/integrations.module.js';
-// import { AppPlatformModule } from './features/app-platform/app-platform.module.js';
-// import { NotificationsModule } from './features/notifications/notifications.module.js';
-// import { SupportModule } from './features/support/support.module.js';
+import { MarketplaceModule } from './features/marketplace/marketplace.module.js';
+import { NotificationsModule } from './features/notifications/notifications.module.js';
+import { SupportModule } from './features/support/support.module.js';
+import { CronModule } from './cron/cron.module.js';
+import { AppPlatformModule } from './features/app-platform/app-platform.module.js';
 // import { ComplianceModule } from './features/compliance/compliance.module.js';
 
 /**
@@ -100,15 +102,15 @@ import { IntegrationsModule } from './features/integrations/integrations.module.
      * ⚠️ `appSecret` reste confiné au module Observe — jamais injecté
      * dans un service métier.
      */
-    ObserveModule.forRootAsync({
-      imports: [ConfigModule],
-      inject: [ConfigService],
-      useFactory: (config: ConfigService<AppConfiguration, true>) => ({
-        appKey: config.get('observe.appKey', { infer: true }),
-        appSecret: config.get('observe.appSecret', { infer: true }),
-        serviceId: config.get('observe.serviceId', { infer: true }),
-      }),
-    }),
+    //ObserveModule.forRootAsync({
+    //imports: [ConfigModule],
+    //inject: [ConfigService],
+    //useFactory: (config: ConfigService<AppConfiguration, true>) => ({
+    // appKey: config.get('observe.appKey', { infer: true }),
+    // appSecret: config.get('observe.appSecret', { infer: true }),
+    // serviceId: config.get('observe.serviceId', { infer: true }),
+    //}),
+    //}),
 
     // ══════════════════════════════════════════════════════════════════════
     // 3. BASE DE DONNÉES (@Global — Pool + TenantContextRunner)
@@ -119,6 +121,19 @@ import { IntegrationsModule } from './features/integrations/integrations.module.
     // 4. COMMON (@Global — filtre RFC 9457, i18n, guards, interceptors)
     // ══════════════════════════════════════════════════════════════════════
     CommonModule,
+
+    // ══════════════════════════════════════════════════════════════════════
+    // 4.5 SCHEDULER (@Cron global)
+    // ══════════════════════════════════════════════════════════════════════
+    /**
+     * Active les décorateurs `@Cron` de `@nestjs/schedule` pour TOUTE
+     * l'application. Sans ce `forRoot()`, les `@Cron` sont enregistrés
+     * mais jamais déclenchés (silencieux — aucun warning au bootstrap).
+     *
+     * ⚠️ `forRoot()` est appelé UNE SEULE FOIS ici. `CronModule` importe
+     *    `ScheduleModule` (sans `forRoot`) pour obtenir le contexte DI.
+     */
+    ScheduleModule.forRoot(),
 
     // ══════════════════════════════════════════════════════════════════════
     // 5. SUPABASE (client service_role + StorageService)
@@ -134,25 +149,41 @@ import { IntegrationsModule } from './features/integrations/integrations.module.
     // 7. FEATURES (un par feature — ordre = ordre de dépendance)
     // ══════════════════════════════════════════════════════════════════════
     AuthFeatureModule,
-    // OrganizationsModule,
-    // ReferenceModule,
-    // AccessControlModule,
-    // AccountingModule,
-    // DocumentsModule,
-    // InvoicingModule,
-    // TaxModule,
-    // DeclarationsModule,
-    // PaymentsModule,
-    // LedgerModule,
-    // TreasuryModule,
-    // PayrollModule,
+    OrganizationsModule,
+    ReferenceModule,
+    AccessControlModule,
+    AccountingModule,
+    DocumentsModule,
+    InvoicingModule,
+    TaxModule,
+    DeclarationsModule,
+    PaymentsModule,
+    LedgerModule,
+    TreasuryModule,
+    PayrollModule,
 
     IntegrationsModule,
+    MarketplaceModule,
+    NotificationsModule,
+    SupportModule,
 
-    // AppPlatformModule,
-    // NotificationsModule,
-    // SupportModule,
+    AppPlatformModule,
     // ComplianceModule,
+
+    // ══════════════════════════════════════════════════════════════════════
+    // 8. CRONS (tâches planifiées)
+    // ══════════════════════════════════════════════════════════════════════
+    /**
+     * Agrégateur des crons (`SyncExchangeRatesCron`, `ExpiryPurgerCron`,
+     * `AuditChainVerifierCron`, `OutboxPublisherCron`, `WebhookDeliveryCron`
+     * et `ObligationGeneratorCron` actifs; réconciliation des paiements et
+     * dispatch des notifications en attente).
+     *
+     * ⚠️ Placé APRÈS les features car les crons injectent leurs use-cases
+     *    (`SyncExchangeRatesUseCase` ← `ReferenceModule`, `RouteExecutor`
+     *    ← `IntegrationsModule`).
+     */
+    CronModule, // ← AJOUT
   ],
 })
 export class AppModule {}

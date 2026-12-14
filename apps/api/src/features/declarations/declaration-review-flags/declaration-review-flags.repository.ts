@@ -1,93 +1,94 @@
-/**
- * Rôle : Dépôt SQL de la table `declaration_review_flags` (feature declarations). Seul point d'accès à la table depuis l'API. Toutes les requêtes passent par TenantContextRunner pour que la RLS isole les données entre organisations. Colonnes protégées en écriture : id, organization_id, created_at, created_by, row_version. Retourne des rows typés (jamais de SELECT * non filtré).
- *
- * Dépend de :
- *   - apps/api/src/database/sql-repository.ts
- *   - apps/api/src/database/tenant-context.ts
- *
- * Ressources DB touchées : declaration_review_flags
- *
- * À implémenter :
- *   - findById(ctx: TenantContext, id: string): Promise<DeclarationReviewFlagsRow | null>
- *   - list(ctx: TenantContext, limit = 50, cursor?: string): Promise<{rows: DeclarationReviewFlagsRow[], nextCursor: string | null}>
- *   - create(ctx: TenantContext, dto: CreateDeclarationReviewFlagsDto): Promise<DeclarationReviewFlagsRow>
- *   - update(ctx: TenantContext, id: string, dto: UpdateDeclarationReviewFlagsDto, rowVersion: number): Promise<DeclarationReviewFlagsRow>
- *   - delete(ctx: TenantContext, id: string): Promise<void>
- *
- * À respecter :
- *   - SELECT/INSERT/UPDATE/DELETE toujours paramétrés ($1, $2) — jamais d'interpolation.
- *   - Verrou optimiste : UPDATE ... WHERE id = $1 AND row_version = $2, échec → 409.
- *   - RLS appliquée par la base — set_config('app.organization_ids') fait par TenantContextRunner.
- *   - Pagination par curseur (clé composite created_at DESC, id) — pas OFFSET.
- *   - Mappe les codes SQLSTATE via pgErrorToHttp() — jamais de message PG brut remonté.
- *
- * Migrations d'origine : 0016_declarations_advanced
- */
-import { Injectable } from '@nestjs/common';
-
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { SqlRepository } from '../../../database/sql-repository';
 import { TenantContextRunner } from '../../../database/tenant-context';
 import type { TenantContext } from '../../../database/tenant-context';
 
-/** Row typé de la table declaration_review_flags. */
 export interface DeclarationReviewFlagsRow {
   id: string;
   organization_id: string;
-  created_at: string;
-  updated_at: string;
-  row_version: number;
-  // TODO: colonnes métier
+  declaration_case_id: string;
+  accounting_entry_id: string;
+  reason: 'entry_corrected' | 'entry_cancelled';
+  detected_at: string;
+  resolved_at: string | null;
+  resolved_by: string | null;
+  resolved_by_declaration_id: string | null;
+  note: string | null;
 }
 
-/**
- * Dépôt SQL de la table `declaration_review_flags`.
- * Les requêtes utilisent les helpers de SqlRepository et son runner RLS.
- */
 @Injectable()
 export class DeclarationReviewFlagsRepository extends SqlRepository {
-  /**
-   * Injecte le runner transactionnel partagé par le module base de données.
-   *
-   * @param runner Exécuteur utilisant le pool PostgreSQL Nest partagé
-   */
   constructor(runner: TenantContextRunner) {
     super(runner);
   }
 
-  /**
-   * Cherche une ligne par identifiant.
-   *
-   * @param ctx Contexte tenant (RLS)
-   * @param id UUID de la ligne
-   * @returns La ligne trouvée, ou null
-   */
-  async findById(
-    ctx: TenantContext,
-    id: string,
-  ): Promise<DeclarationReviewFlagsRow | null> {
+  findById(ctx: TenantContext, organizationId: string, id: string) {
     return this.queryOne<DeclarationReviewFlagsRow>(
       ctx,
-      'SELECT * FROM declaration_review_flags WHERE id = $1',
-      [id],
+      'SELECT * FROM declaration_review_flags WHERE organization_id = $1 AND id = $2',
+      [organizationId, id],
     );
   }
 
-  /**
-   * Liste paginée.
-   *
-   * @param ctx Contexte tenant
-   * @param limit Nombre max (défaut 50, max 200)
-   */
-  async list(
+  list(
     ctx: TenantContext,
+    organizationId: string,
+    caseId?: string,
+    openOnly = false,
     limit = 50,
-  ): Promise<DeclarationReviewFlagsRow[]> {
+  ) {
+    const params: unknown[] = [organizationId];
+    const where = ['organization_id = $1'];
+    if (caseId) {
+      params.push(caseId);
+      where.push(`declaration_case_id = $${params.length}`);
+    }
+    if (openOnly) where.push('resolved_at IS NULL');
+    params.push(Math.min(Math.max(limit, 1), 200));
     return this.query<DeclarationReviewFlagsRow>(
       ctx,
-      'SELECT * FROM declaration_review_flags ORDER BY created_at DESC, id DESC LIMIT $1',
-      [Math.min(Math.max(limit, 1), 200)],
+      `SELECT * FROM declaration_review_flags WHERE ${where.join(' AND ')} ORDER BY detected_at DESC, id DESC LIMIT $${params.length}`,
+      params,
     );
   }
 
-  // TODO: create/update/delete selon caps de la feature
+  async resolve(
+    ctx: TenantContext,
+    organizationId: string,
+    id: string,
+    actorId: string,
+    note?: string,
+    declarationId?: string,
+  ) {
+    return this.withTenant(ctx, async (q) => {
+      const found = await q.query<DeclarationReviewFlagsRow>(
+        'SELECT * FROM declaration_review_flags WHERE organization_id = $1 AND id = $2 FOR UPDATE',
+        [organizationId, id],
+      );
+      const flag = found.rows[0];
+      if (!flag) throw new NotFoundException();
+      if (flag.resolved_at)
+        throw new ConflictException('Review flag is already resolved');
+      const result = await q.query<DeclarationReviewFlagsRow>(
+        `UPDATE declaration_review_flags SET resolved_at = now(), resolved_by = $1, resolved_by_declaration_id = $2, note = $3
+         WHERE organization_id = $4 AND id = $5 RETURNING *`,
+        [actorId, declarationId ?? null, note ?? null, organizationId, id],
+      );
+      await q.query(
+        `INSERT INTO declaration_events (declaration_case_id, organization_id, event_type, actor_user_id, note)
+         VALUES ($1, $2, 'review', $3, $4)`,
+        [
+          flag.declaration_case_id,
+          organizationId,
+          actorId,
+          note ?? 'Review alert resolved',
+        ],
+      );
+      return result.rows[0];
+    });
+  }
 }

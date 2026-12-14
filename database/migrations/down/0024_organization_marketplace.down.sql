@@ -25,6 +25,7 @@ ALTER TABLE organizations DROP COLUMN IF EXISTS website_url CASCADE;
 ALTER TABLE organizations DROP COLUMN IF EXISTS cover_url CASCADE;
 ALTER TABLE organizations DROP COLUMN IF EXISTS logo_url CASCADE;
 ALTER TABLE organizations DROP COLUMN IF EXISTS slug CASCADE;
+DROP VIEW IF EXISTS v_public_catalog_items CASCADE;
 DROP VIEW IF EXISTS v_public_organizations CASCADE;
 DROP FUNCTION IF EXISTS organizations_marketplace_publish_guard() CASCADE;
 

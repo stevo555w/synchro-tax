@@ -74,7 +74,6 @@ END;
 $$;
 DROP TABLE IF EXISTS document_timestamps CASCADE;
 DROP TABLE IF EXISTS declaration_review_flags CASCADE;
-DROP TYPE IF EXISTS declaration_kind CASCADE;
 DROP FUNCTION IF EXISTS document_timestamp_guard() CASCADE;
 DROP FUNCTION IF EXISTS accounting_entry_flag_declarations() CASCADE;
 

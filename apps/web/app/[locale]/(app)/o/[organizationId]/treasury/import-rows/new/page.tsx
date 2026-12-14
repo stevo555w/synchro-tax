@@ -1,25 +1,18 @@
-/**
- * Rôle : Page de création de `import_rows`. Monte le formulaire.
- *
- * Dépend de :
- *   - apps/web/features/treasury/import-rows/import-rows-form.tsx
- *
- * Ressources DB touchées : import_rows
- *
- * À implémenter :
- *   - export default function ImportRowsNewPage()
- *
- * À respecter :
- *   - Le formulaire valide côté client pour l'UX, mais le serveur reste l'autorité finale.
- *
- * Migrations d'origine : 0017_treasury_ledger
- */
-/** Page création — squelette à compléter avec le formulaire réel. */
-export default function NewPage() {
+import { TreasuryUnavailablePage } from '@/features/treasury/read-views';
+
+export default async function NewImportRowPage({
+  params,
+}: {
+  params: Promise<{ organizationId: string }>;
+}) {
+  const { organizationId } = await params;
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">Nouveau — new</h1>
-      <p className="text-muted-foreground text-sm">Formulaire à implémenter.</p>
-    </main>
+    <TreasuryUnavailablePage
+      title="Création de ligne indisponible"
+      description="Les lignes sont générées à partir d’un import de relevé."
+      notice="Les lignes ne peuvent pas être créées séparément. Le cas d’usage d’import import-statement n’est pas implémenté."
+      backHref={`/o/${organizationId}/treasury/import-rows`}
+      backLabel="Retour aux lignes d’import"
+    />
   );
 }

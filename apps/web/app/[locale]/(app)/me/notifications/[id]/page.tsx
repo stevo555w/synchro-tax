@@ -1,35 +1,75 @@
-/**
- * Rôle : Page détail de `notifications`. Affiche la ligne, son historique (audit_timeline) et les actions autorisées selon les permissions.
- *
- * Dépend de :
- *   - apps/web/features/notifications/notifications/api.ts
- *   - apps/web/components/common/audit-timeline.tsx
- *
- * Ressources DB touchées : notifications
- *
- * À implémenter :
- *   - export default async function NotificationsDetailPage({ params })
- *
- * À respecter :
- *   - Vérifier côté serveur que l'utilisateur a bien accès à cette ressource.
- *   - Afficher Not Found si la ressource n'existe pas OU n'est pas accessible (ne jamais révéler l'existence).
- *
- * Migrations d'origine : 0009_platform
- */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
-export default async function DetailPage({
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+import { serverHttp } from '@/lib/api/server';
+import { isNotFound } from '@/lib/api/errors';
+import { requireSession } from '@/lib/auth/session';
+import { NotificationReadButton } from '@/features/notifications/notifications/notification-read-button';
+import type { NotificationRecord } from '@/features/notifications/notifications/api';
+import type { Locale } from '@/i18n/routing';
+
+export default async function NotificationDetailPage({
   params,
 }: {
-  params: Promise<{ locale: string; organizationId?: string; id: string }>;
+  params: Promise<{ locale: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { locale, id } = await params;
+  await requireSession(locale);
+  let notification: NotificationRecord;
+  try {
+    notification = await serverHttp.get<NotificationRecord>(`/v1/me/notifications/${id}`, {
+      locale: locale as Locale,
+    });
+  } catch (error) {
+    if (isNotFound(error)) notFound();
+    throw error;
+  }
   return (
-    <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <Link className="text-primary text-sm hover:underline" href={`/${locale}/me/notifications`}>
+        ← Notifications
+      </Link>
+      <PageHeader
+        eyebrow="Notifications"
+        title={notification.type.replaceAll('.', ' · ')}
+        description={new Date(notification.created_at).toLocaleString(locale)}
+      />
+      <dl className="grid gap-4 rounded-xl border p-5 sm:grid-cols-2">
+        <div>
+          <dt className="text-muted-foreground text-sm">État</dt>
+          <dd className="mt-1 font-medium">
+            {notification.read_at
+              ? `Lue le ${new Date(notification.read_at).toLocaleString(locale)}`
+              : 'Non lue'}
+          </dd>
+        </div>
+        {notification.organization_id && (
+          <div>
+            <dt className="text-muted-foreground text-sm">Organisation</dt>
+            <dd className="mt-1 break-all font-medium">{notification.organization_id}</dd>
+          </div>
+        )}
+        {notification.related_object_type && (
+          <div>
+            <dt className="text-muted-foreground text-sm">Élément associé</dt>
+            <dd className="mt-1 break-all font-medium">
+              {notification.related_object_type} · {notification.related_object_id}
+            </dd>
+          </div>
+        )}
+        <div className="sm:col-span-2">
+          <dt className="text-muted-foreground text-sm">Paramètres</dt>
+          <dd className="mt-1 break-all font-mono text-sm">
+            {JSON.stringify(notification.params)}
+          </dd>
+        </div>
+      </dl>
+      {!notification.read_at && (
+        <div className="mt-5">
+          <NotificationReadButton id={notification.id} />
+        </div>
+      )}
+    </PageContainer>
   );
 }

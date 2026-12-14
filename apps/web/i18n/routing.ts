@@ -33,7 +33,7 @@ import { defineRouting } from 'next-intl/routing';
  * - L'arabe est `RTL` — géré dans `[locale]/layout.tsx` via `dir="rtl"`.
  */
 export const routing = defineRouting({
-  locales: ['fr', 'en', 'es', 'pt', 'ar'] as const,
+  locales: ['fr', 'en', 'es', 'pt', 'ar', 'sg'] as const,
   defaultLocale: 'fr',
   localePrefix: 'always',
 });

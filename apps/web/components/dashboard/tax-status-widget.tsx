@@ -4,7 +4,7 @@
  * Rôle : Widget 'Situation fiscale' : régime affecté, exercice en cours, déclarations en attente, alertes de revue. Charge via /v1/tax/organization-obligations et /v1/tax/organizations.
  *
  * Dépend de :
- *   - apps/web/features/tax/api/api.ts
+ *   - apps/web/features/tax/api/index.ts
  *
  * Ressources DB touchées : organization_obligations
  *

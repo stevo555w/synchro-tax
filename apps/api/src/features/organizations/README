@@ -1,101 +1,584 @@
-=== Étapes manuelles (deltas sur fichiers existants) ===
+# Module `organizations` — plan de réécriture
 
-A. Enregistrer MarketplaceModule et MyOrganizationsModule
-   Fichier : apps/api/src/app.module.ts
-   Ajouter dans imports: [ …, MarketplaceModule, OrganizationsModule ]
+Document vivant : cocher au fur et à mesure. Chaque case = un fichier à
+réécrire (implémentation complète, pas de stub `throw new Error('Not implemented')`).
 
-B. Enregistrer MyOrganizationsController dans organizations.module.ts
-   Fichier : apps/api/src/features/organizations/organizations.module.ts
-   Ajouter : controllers: [ …, MyOrganizationsController ]
-             providers:   [ …, MyOrganizationsService, MyOrganizationsRepository ]
+**État actuel** : tous les fichiers existent (sauf les 3 marqués `NEW`),
+mais ce sont des **stubs** générés. Le but est une **réécriture ordonnée**
+qui respecte les dépendances.
 
-C. Enregistrer les use-cases d'invitation
-   Fichier : apps/api/src/features/organizations/organizations.module.ts
-   providers: [ …, PreviewInvitationUseCase, AcceptInvitationUseCase ]
+---
 
-D. Ajouter les routes invitations (preview + accept multi-kind)
-   Fichier : apps/api/src/features/organizations/invitations/invitations.controller.ts
-   @Public() @Get(':token/preview')       → PreviewInvitationUseCase.execute(ctx, token)
-   @Post(':token/accept') @HttpCode(200)  → AcceptInvitationUseCase.execute(ctx, token)
-   ⚠️ Retirer l'ancien handler `accept` qui ne gérait que staff.
+## ⚠️ Prérequis bloquants (à faire AVANT la vague 0)
 
-E. InvitationsRepository — méthodes manquantes (à ajouter)
-   - findByTokenHash(ctx, hash)  → SELECT … WHERE token_hash = $1
-   - markAcceptedByParty(ctx, id, userId)  → UPDATE … WHERE id = $1 AND accepted_at IS NULL
-     RETURNING * (retourne null si déjà accepté → 409)
+- [ ] **Corriger `organizations.permissions.ts`** — les codes actuels
+      (`organizations.read` / `organizations.write`, au pluriel) n'existent
+      **pas** dans la seed. Utiliser `organization.read` / `organization.update`
+      / `members.read` / `members.manage` / `accounting.close_period`
+      (voir le fichier corrigé ci-dessus).
 
-F. OrganizationsRepository — méthode manquante (à ajouter)
-   - findByIdSystem(ctx, orgId)  → SELECT … WHERE id = $1 (sans RLS, service role)
-     ⚠️ N'exposer cette méthode QU'À des use-cases système (preview/accept).
-     Utiliser `this.runner.runAsSystem(...)` ou `this.query` avec le DSN direct.
+- [ ] **Vérifier `apps/api/src/features/organizations/memberships/memberships.repository.ts`**
+      contient bien `findByOrgAndUser(ctx, organizationId, userId)` — requise
+      par `LoginByOrgUseCase`, `AcceptInvitationUseCase`, `InviteMemberUseCase`.
+      Si absente, l'ajouter (1 méthode, voir `README` de la feature auth).
 
-G. OrganizationsRepository — méthodes branding (à ajouter)
-   - findBySlug(ctx, slug)                          → SELECT … WHERE slug = $1
-   - updateBranding(ctx, orgId, patch)              → UPDATE … SET (whitelist)
-   - setMarketplacePublished(ctx, orgId, publish)   → UPDATE … SET is_marketplace_public, …
+- [ ] **Vérifier `apps/api/src/features/accounting/business-parties/business-parties.repository.ts`**
+      contient `findByOrgAndUser` ET `createForUser` — requises par
+      `AcceptInvitationUseCase`, `RegisterForOrgUseCase`, `LoginByOrgUseCase`.
 
-H. OrganizationsService + Controller — routes (à ajouter)
-   Fichier : apps/api/src/features/organizations/organizations.controller.ts
-   @Patch(':id/branding') @RequirePermission('organization.update')
-   @Post(':id/marketplace/publish') @RequirePermission('organization.update')
-   ⚠️ Utiliser `UpdateOrganizationBrandingSchema` et `PublishOrganizationSchema`
-      (à ajouter dans organizations.dto.ts — voir ci-dessous).
+- [ ] **Vérifier `apps/api/src/features/auth/users/users.repository.ts`**
+      contient `findByIdSystem(ctx, id)` — requise par tous les use-cases qui
+      résolvent un user à partir d'un `invitee_email` / `invitee_phone`.
+      Voir `README` du module auth.
 
-I. Organizations DTO — schémas manquants (à ajouter)
-   Fichier : apps/api/src/features/organizations/organizations.dto.ts
+---
 
-   export const UpdateOrganizationBrandingSchema = z.object({
-     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{1,60}[a-z0-9]$/).optional(),
-     logoUrl: z.string().url().startsWith('https://').nullable().optional(),
-     coverUrl: z.string().url().startsWith('https://').nullable().optional(),
-     websiteUrl: z.string().url().startsWith('https://').nullable().optional(),
-     contactEmail: z.string().email().toLowerCase().nullable().optional(),
-     contactPhone: z.string().regex(/^\+[1-9][0-9]{7,14}$/).nullable().optional(),
-     shortDescription: z.string().trim().max(200).nullable().optional(),
-     longDescription: z.string().nullable().optional(),
-     theme: z.object({
-       primaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-       secondaryColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-       accentColor: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
-       fontFamily: z.enum(['inter', 'manrope', 'geist', 'system-ui']).optional(),
-       borderRadius: z.enum(['none', 'sm', 'md', 'lg', 'full']).optional(),
-     }).strict().nullable().optional(),
-     loginHeroText: z.string().trim().max(300).nullable().optional(),
-     loginBackgroundUrl: z.string().url().startsWith('https://').nullable().optional(),
-   }).strict();
+## Dépendances cross-feature (déjà implémentées)
 
-   export const PublishOrganizationSchema = z.object({
-     publish: z.boolean(),
-     isFeatured: z.boolean().default(false),
-     sortOrder: z.coerce.number().int().min(0).max(32767).default(0),
-   }).strict();
+Ce module consomme, sans les réécrire :
 
-J. BusinessPartiesRepository — méthodes manquantes (à ajouter)
-   Fichier : apps/api/src/features/accounting/business-parties/business-parties.repository.ts
-   - findByOrgAndUser(ctx, orgId, userId)  → SELECT … WHERE organization_id = $1 AND user_id = $2
-   - createForUser(ctx, { organizationId, userId, name, email, phone,
-                           isCustomer, isSupplier, signupSource, invitedBy }) → INSERT
+| Repo | Path | Méthodes utilisées |
+|---|---|---|
+| `UsersRepository` | `features/auth/users/users.repository.ts` | `findByIdSystem`, `findByEmail`, `findByPhone`, `create` |
+| `BusinessPartiesRepository` | `features/accounting/business-parties/business-parties.repository.ts` | `findByOrgAndUser`, `createForUser` |
+| `SessionTokenService` | `auth/session-token.service.ts` | (via `LoginUseCase` uniquement, indirect) |
 
-K. i18n — clés d'erreur (à ajouter)
-   Fichier : apps/api/messages/*.json (× 5 langues)
+Ces dépendances **ne doivent pas être réécrites dans ce module** — le
+`OrganizationsModule` les importera via `imports: [AuthFeatureModule, …]`
+ou via des providers directs (voir Vague 6).
 
-   "invitations.not_found":         "Invitation introuvable.",
-   "invitations.expired":           "Cette invitation a expiré ou a déjà été utilisée.",
-   "invitations.wrong_recipient":   "Cette invitation ne vous est pas destinée.",
-   "invitations.already_accepted":  "Cette invitation a déjà été acceptée.",
-   "invitations.missing_role":      "Invitation staff sans rôle — contactez le support.",
-   "memberships.already_member":    "Vous êtes déjà membre de cette organisation.",
-   "parties.already_member":        "Vous êtes déjà client/fournisseur de cette organisation.",
-   "marketplace.organization_not_found": "Organisation introuvable ou non publiée.",
-   "auth.required":                 "Authentification requise.",
+---
 
-L. Vérification :
-   pnpm --filter api typecheck
-   pnpm --filter api test -- marketplace my-organizations invitations
-   pnpm --filter web typecheck
-   pnpm db:refresh   (doit rester 24/24 PASS)
+## Ordre de génération (7 vagues)
 
-=== Résumé ===
-Backend créés : 12 fichiers (marketplace, my-organizations, use-cases)
-Frontend créés : 12 fichiers (pages + api clients + proxy)
-Deltas manuels : 12 points (A → L)
+La règle : **une vague ne démarre que quand toutes les précédentes sont
+vertes** (`pnpm --filter api typecheck` + `pnpm --filter api test`).
+
+---
+
+### Vague 0 — Fondation
+
+- [ ] `organizations.permissions.ts` — catalogue des codes (voir section
+      « Prérequis bloquants »). **Aucun spec** (fichier de constantes).
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+# → 0 erreur sur ce fichier
+```
+
+---
+
+### Vague 1 — DTOs (Zod + OpenAPI)
+
+Aucun test unitaire — les DTOs sont testés via les specs de controllers.
+Ordre alphabétique (aucune dépendance entre eux) :
+
+- [ ] `organizations/organizations.dto.ts`
+  - Schémas Zod : `UpdateOrganizationSchema`, `UpdateOrganizationBrandingSchema`,
+    `PublishOrganizationSchema`, `ListOrganizationsQuerySchema`
+  - Classes OpenAPI : `OrganizationResponse`, `UpdateOrganizationRequest`,
+    `UpdateOrganizationBrandingRequest`, `PublishOrganizationRequest`,
+    `ListOrganizationsQueryDto`, `OrganizationContextDto` (déjà défini dans
+    `auth.dto.ts` — importer plutôt que dupliquer)
+  - Types inférés : `UpdateOrganizationDto`, `UpdateOrganizationBrandingDto`, `ListOrganizationsQuery`
+
+- [ ] `identifiers/identifiers.dto.ts`
+  - `CreateIdentifierSchema`, `UpdateIdentifierSchema`,
+    `VerifyIdentifierSchema`, `ListIdentifiersQuerySchema`
+  - Classes OpenAPI correspondantes
+
+- [ ] `organization-verifications/organization-verifications.dto.ts`
+  - `CreateVerificationSchema` (kind, source, details),
+    `ListVerificationsQuerySchema`
+  - Classes OpenAPI correspondantes
+
+- [ ] `memberships/memberships.dto.ts`
+  - `UpdateMembershipStatusSchema`, `ListMembershipsQuerySchema`
+  - Classes OpenAPI correspondantes
+
+- [ ] `access-grants/access-grants.dto.ts`
+  - `CreateAccessGrantSchema` (roleId, periodFrom/To, validUntil),
+    `RevokeAccessGrantSchema`, `ListAccessGrantsQuerySchema`
+  - Classes OpenAPI correspondantes
+
+- [ ] `invitations/invitations.dto.ts`
+  - `CreateInvitationSchema` (avec `invitationKind` de 0024 :
+    `'staff' | 'customer' | 'supplier'`), `UpdateInvitationSchema`,
+    `ListInvitationsQuerySchema`, `AcceptInvitationSchema`,
+    `PreviewInvitationSchema`
+  - Classes OpenAPI correspondantes (`PreviewInvitationResponseDto`,
+    `AcceptInvitationResponseDto`)
+
+- [ ] `fiscal-years/fiscal-years.dto.ts`
+  - `CreateFiscalYearSchema` (label, period daterange),
+    `CloseFiscalYearSchema`, `ListFiscalYearsQuerySchema`
+  - Classes OpenAPI correspondantes
+
+- [ ] `organizations/organizations.dto.ts` — **EXISTE**, vérifier
+      qu'il contient `ListMyOrganizationsResponseDto` + `MyOrganizationItemDto`
+      + `MyOrganizationKindSchema`. Sinon aligner sur Vague 3.
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+# → 0 erreur sur les 7 fichiers
+```
+
+---
+
+### Vague 2 — Repositories + specs
+
+Chaque repo + son spec `.spec.ts` (test unitaire, mocks `TenantContextRunner`,
+vérifie les SQL construits + les cas d'erreur).
+
+Ordre : `organizations` d'abord (les autres peuvent référencer son type
+`OrganizationsRow`), puis par dépendance logique.
+
+- [ ] `organizations/organizations.repository.ts`
+  - Interface `OrganizationsRow` (toutes les colonnes de 0003 + branding 0024)
+  - Méthodes : `findById`, `findByIdSystem`, `findBySlug`, `list`, `create`,
+    `updateBranding`, `setMarketplacePublished`, `listStaffForUser`
+  - **Note** : `findByIdSystem` utilise `queryOneAsSystem` (bypass RLS —
+    voir `SqlRepository`).
+
+- [ ] `organizations/organizations.repository.spec.ts`
+  - Vérifie : `findById` retourne `null` si absent, `create` passe les bons
+    params, `updateBranding` whitelist, `findByIdSystem` utilise le pool
+    system (via mock `runner.runAsSystem`).
+
+- [ ] `identifiers/identifiers.repository.ts`
+  - Interface `OrganizationIdentifiersRow`
+  - Méthodes : `findByOrganization`, `findByScheme`, `create`, `update`,
+    `setVerified`, `deactivate`
+
+- [ ] `identifiers/identifiers.repository.spec.ts`
+
+- [ ] `organization-verifications/organization-verifications.repository.ts`
+  - Interface `OrganizationVerificationsRow` (append-only)
+  - Méthodes : `listByOrganization`, `create`, `findLatestByType`
+
+- [ ] `organization-verifications/organization-verifications.repository.spec.ts`
+
+- [ ] `memberships/memberships.repository.ts`
+  - Interface `OrganizationMembershipsRow`
+  - Méthodes : `findByOrgAndUser` (⚠️ vérifier qu'elle existe),
+    `listByOrganization`, `create`, `updateStatus`, `revoke`
+
+- [ ] `memberships/memberships.repository.spec.ts`
+
+- [ ] `access-grants/access-grants.repository.ts`
+  - Interface `AccessGrantsRow`
+  - Méthodes : `listByMembership`, `create`, `revoke`, `listActiveForOrg`
+
+- [ ] `access-grants/access-grants.repository.spec.ts`
+
+- [ ] `invitations/invitations.repository.ts`
+  - Interface `InvitationsRow` (avec `invitationKind`, `roleId` nullable)
+  - Méthodes : `findById`, `findByTokenHash` (bypass RLS —
+    `queryOneAsSystem`), `list`, `create`, `updatePeriod`, `markAccepted`
+    (bypass RLS), `revoke`, `findRoleInOrg`, `findPendingByOrgAndContact`
+
+- [ ] `invitations/invitations.repository.spec.ts`
+
+- [ ] `fiscal-years/fiscal-years.repository.ts`
+  - Interface `FiscalYearsRow`
+  - Méthodes : `listByOrganization`, `findById`, `create`, `close`,
+    `findOverlapping` (vérifie le trigger `fiscal_years_no_overlap` en
+    amont pour message d'erreur clair)
+
+- [ ] `fiscal-years/fiscal-years.repository.spec.ts`
+
+- [ ] `organizations/organizations.repository.ts` — **UPDATE**
+  - Ajouter `listUserOrgIds(ctx, userId): Promise<string[]>` (RLS-safe :
+    union de `organization_memberships` + `business_parties`, cf. design
+    en cours dans le module auth)
+  - Le reste (`listForUser`) reste inchangé.
+
+- [ ] `organizations/organizations.repository.spec.ts` — **NEW**
+  - Couverture : `listUserOrgIds` (union vide, staff only, client only,
+    mixte), `listForUser` (JOIN correct).
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- organizations identifiers \
+  organization-verifications memberships access-grants \
+  invitations fiscal-years organizations
+# → tous verts
+```
+
+---
+
+### Vague 3 — Services + specs
+
+Chaque service + spec. Dépend des repos (Vague 2). Services = règles
+métier (validation transitions, 404 vs 409, mapping `Row → DTO`).
+
+Ordre = même que Vague 2 (les services bas niveau ne dépendent que de
+leur propre repo).
+
+- [ ] `organizations/organizations.service.ts`
+  - `findById`, `findByIdSystem`, `findBySlug`, `update`, `updateBranding`,
+    `publishMarketplace`, `list`
+  - Mapping `OrganizationsRow → OrganizationResponse`
+  - **Ne PAS inclure** `create` (règle métier dans `CreateOrganizationUseCase`)
+
+- [ ] `organizations/organizations.service.spec.ts`
+
+- [ ] `identifiers/identifiers.service.ts`
+  - `list`, `create`, `update`, `setVerified`, `deactivate`
+  - Validation : schéma déjà vérifié par Zod ; le service vérifie les
+    conflits (`(org_id, scheme_code)` unique, `is_primary` unique)
+
+- [ ] `identifiers/identifiers.service.spec.ts`
+
+- [ ] `organization-verifications/organization-verifications.service.ts`
+  - `list`, `create`
+  - Vérifie : `source='integration'` → `checked_by` nullable ;
+    `source='manual_review'` → `checked_by` requis.
+
+- [ ] `organization-verifications/organization-verifications.service.spec.ts`
+
+- [ ] `memberships/memberships.service.ts`
+  - `list`, `updateStatus`, `revoke`
+  - Vérifie : transitions valides (`active → suspended`, `suspended → active`,
+    `* → revoked`), refus de révocation du dernier `org_owner`.
+
+- [ ] `memberships/memberships.service.spec.ts`
+
+- [ ] `access-grants/access-grants.service.ts`
+  - `list`, `create`, `revoke`
+  - Vérifie : rôle scope `organization` uniquement (pas `platform`),
+    période cohérente (`period_from <= period_to`), idempotence
+    `(membership_id, role_id, periods)` actif unique.
+
+- [ ] `access-grants/access-grants.service.spec.ts`
+
+- [ ] `invitations/invitations.service.ts`
+  - `findById`, `list`, `update`, `revoke` (admin CRUD)
+  - Mapping `InvitationsRow → InvitationResponse`
+  - **Ne PAS inclure** `preview` / `accept` — ce sont des use-cases.
+
+- [ ] `invitations/invitations.service.spec.ts`
+
+- [ ] `fiscal-years/fiscal-years.service.ts`
+  - `list`, `create`, `close`
+  - Vérifie : chevauchement (`period` daterange), refus de clôture si
+    déjà clôturé, `closed_by` / `closed_at` posés ensemble.
+
+- [ ] `fiscal-years/fiscal-years.service.spec.ts`
+
+- [ ] `organizations/organizations.service.ts` — **UPDATE**
+  - `list(ctx) → ListMyOrganizationsResponseDto`
+  - **Fix RLS** : appeler `repo.listUserOrgIds(ctx, ctx.userId)` d'abord,
+    puis construire `scopedCtx: TenantContext = { userId, organizationIds: orgIds }`
+    pour `repo.listForUser(scopedCtx, userId)`. **Ne PAS construire un
+    `RequestContext` complet** (permissions/orgId/etc. n'ont pas de sens
+    ici — le repo consomme `TenantContext`).
+
+- [ ] `organizations/organizations.service.spec.ts` — **NEW**
+  - Couverture : user sans org (`items: []`), user staff + client (2
+    items), `displayName` = `tradeName ?? legalName`, `joinedAt` ISO 8601.
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- organizations identifiers \
+  organization-verifications memberships access-grants \
+  invitations fiscal-years organizations
+# → tous verts
+```
+
+---
+
+### Vague 4 — Use-cases + specs
+
+Dépendent des services + repos + **repos cross-feature** (UsersRepository,
+BusinessPartiesRepository). Chaque use-case + spec.
+
+Ordre = par dépendance interne (bas niveau d'abord).
+
+- [ ] `use-cases/create-organization.use-case.ts`
+  - Input : données légales, de contact et de présentation, slug et thème
+    (`kind`, `legalName`, `tradeName`, `sector`, `countryCode`, `region`,
+    `city`, `address`, `websiteUrl`, `contactEmail`, `contactPhone`,
+    `shortDescription`, `longDescription`, URLs de branding, `theme`),
+    paramètres fiscaux et création facultative du premier exercice.
+  - Crée : `organizations` + (optionnel) `fiscal_years` initial
+  - Dépend de : `OrganizationsRepository`, `FiscalYearsRepository`,
+    `UsersRepository.findByIdSystem`
+
+- [ ] `use-cases/create-organization.use-case.spec.ts` — **EXISTE**, à
+      réécrire/valider
+
+- [ ] `use-cases/open-close-fiscal-year.use-case.ts`
+  - Input : `{ action: 'open' | 'close', fiscalYearId? }`
+  - Dépend de : `FiscalYearsRepository`, `OrganizationsRepository`
+    (vérification `closed_at IS NULL`)
+
+- [ ] `use-cases/open-close-fiscal-year.use-case.spec.ts` — **EXISTE**
+
+- [ ] `use-cases/preview-invitation.use-case.ts`
+  - Input : `token` (path)
+  - Dépend de : `InvitationsRepository.findByTokenHash` (bypass),
+    `OrganizationsRepository.findByIdSystem`
+  - Retourne `PreviewInvitationResponseDto`
+
+- [ ] `use-cases/preview-invitation.use-case.spec.ts` — **NEW**
+  - Couverture : token invalide → 404, invitation expirée → 410,
+    invitation acceptée → 410, happy path → DTO correct (avec
+    `organizationSlug`, `kind`, `roleCode`).
+
+- [ ] `use-cases/verify-identifier.use-case.ts`
+  - Input : `{ identifierId, source: 'manual_review' | 'integration',
+    externalReference?, outcome: 'verified' | 'failed' }`
+  - Dépend de : `OrganizationIdentifiersRepository`,
+    `OrganizationVerificationsRepository`, `OrganizationsRepository`
+
+- [ ] `use-cases/verify-identifier.use-case.spec.ts` — **EXISTE**
+
+- [ ] `use-cases/invite-member.use-case.ts`
+  - Input : `{ invitationKind, inviteeEmail?, inviteePhone?, roleId?,
+    periodFrom?, periodTo?, expiresInSeconds }`
+  - Dépend de : `InvitationsRepository`, `OrganizationsRepository`,
+    `UsersRepository.findByIdSystem`, `AccessGrantsRepository` (pour
+    valider le rôle s'il existe)
+  - Génère le jeton HMAC (via `ConfigService.get('fastapi.hmacSecret')`)
+  - Retourne `{ invitationId, token, previewUrl }` — **token en clair une
+    seule fois**.
+
+- [ ] `use-cases/invite-member.use-case.spec.ts` — **EXISTE**
+
+- [ ] `use-cases/accept-invitation.use-case.ts`
+  - Input : `token`
+  - Dépend de : `InvitationsRepository.findByTokenHash` (bypass),
+    `OrganizationsRepository.findByIdSystem`, `UsersRepository.findByIdSystem`,
+    `OrganizationMembershipsRepository.findByOrgAndUser`,
+    `OrganizationMembershipsRepository.create`,
+    `AccessGrantsRepository.create`,
+    `BusinessPartiesRepository.findByOrgAndUser`,
+    `BusinessPartiesRepository.createForUser`
+  - Branche sur `invitationKind` (`staff` → membership + grant,
+    `customer`/`supplier` → business_party)
+  - Consomme atomiquement : `InvitationsRepository.markAccepted`
+
+- [ ] `use-cases/accept-invitation.use-case.spec.ts` — **EXISTE**
+
+- [ ] `use-cases/revoke-access.use-case.ts`
+  - Input : `{ grantId, reason }`
+  - Dépend de : `AccessGrantsRepository.revoke`,
+    `OrganizationMembershipsRepository` (garde-fou « dernier owner »)
+
+- [ ] `use-cases/revoke-access.use-case.spec.ts` — **EXISTE**
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- use-cases
+# → tous verts
+```
+
+---
+
+### Vague 5 — Controllers + specs
+
+Dépendent des services (Vague 3) + use-cases (Vague 4). Chaque controller
++ spec HTTP (via `supertest` + providers mockés).
+
+Ordre = même que Vague 2.
+
+- [ ] `organizations/organizations.controller.ts`
+  - Routes : `GET /v1/organizations/:organizationId` (read),
+    `PATCH /v1/organizations/:organizationId` (update),
+    `PATCH /v1/organizations/:organizationId/branding` (update),
+    `DELETE /v1/organizations/:organizationId` (soft close, **NEW endpoint**
+    si absent — utilise `organization.update`)
+
+- [ ] `organizations/organizations.controller.spec.ts`
+
+- [ ] `identifiers/identifiers.controller.ts`
+  - `GET`, `POST`, `PATCH`, `DELETE` (sous
+    `v1/organizations/:organizationId/identifiers`)
+
+- [ ] `identifiers/identifiers.controller.spec.ts`
+
+- [ ] `organization-verifications/organization-verifications.controller.ts`
+  - `GET`, `POST`
+
+- [ ] `organization-verifications/organization-verifications.controller.spec.ts`
+
+- [ ] `memberships/memberships.controller.ts`
+  - `GET`, `PATCH /:membershipId`, `DELETE /:membershipId`
+
+- [ ] `memberships/memberships.controller.spec.ts`
+
+- [ ] `access-grants/access-grants.controller.ts`
+  - `GET`, `POST`, `DELETE /:grantId`
+
+- [ ] `access-grants/access-grants.controller.spec.ts`
+
+- [ ] `invitations/invitations.controller.ts`
+  - **Admin** : `GET /v1/organizations/:organizationId/invitations`,
+    `GET /:id`, `POST`, `PATCH /:id`, `DELETE /:id`
+  - **Public** (`@Public()`) : `GET /v1/invitations/:token/preview`,
+    `POST /v1/invitations/:token/accept` — mais préférer la séparation :
+    laisse ces 2 routes dans `auth.controller.ts` si elles y sont déjà.
+    Si déplacées ici, marquer `@Public()` **uniquement** sur ces 2.
+
+- [ ] `invitations/invitations.controller.spec.ts`
+
+- [ ] `fiscal-years/fiscal-years.controller.ts`
+  - `GET`, `POST` (open), `POST /:id/close`
+
+- [ ] `fiscal-years/fiscal-years.controller.spec.ts`
+
+- [ ] `organizations/organizations.controller.ts` — **EXISTE**,
+      vérifier qu'il appelle bien `this.svc.list(ctx)` avec `ctx: RequestContext`.
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- controller
+# → tous verts
+```
+
+---
+
+### Vague 6 — Module d'agrégation
+
+- [ ] `organizations.module.ts` — **CHECK / UPDATE**
+
+```typescript
+@Module({
+  imports: [
+    DatabaseModule,       // @Global déjà, mais réimport explicite OK
+    CommonModule,         // @Global déjà
+    // Cross-feature providers (déjà exportés par leur feature module
+    // respectif OU providers directs si le module n'existe pas encore) :
+    //   - AuthFeatureModule   → UsersRepository
+    //   - BusinessPartiesModule → BusinessPartiesRepository
+    // En attendant, providers directs (cf. doc auth.module.ts) :
+  ],
+  controllers: [
+    OrganizationsController,
+    OrganizationIdentifiersController,
+    OrganizationVerificationsController,
+    OrganizationMembershipsController,
+    AccessGrantsController,
+    InvitationsController,
+    FiscalYearsController,
+    MyOrganizationsController,
+  ],
+  providers: [
+    // Repositories
+    OrganizationsRepository,
+    OrganizationIdentifiersRepository,
+    OrganizationVerificationsRepository,
+    OrganizationMembershipsRepository,
+    AccessGrantsRepository,
+    InvitationsRepository,
+    FiscalYearsRepository,
+    MyOrganizationsRepository,
+    // Services
+    OrganizationsService,
+    OrganizationIdentifiersService,
+    OrganizationVerificationsService,
+    OrganizationMembershipsService,
+    AccessGrantsService,
+    InvitationsService,
+    FiscalYearsService,
+    MyOrganizationsService,
+    // Use-cases
+    CreateOrganizationUseCase,
+    OpenCloseFiscalYearUseCase,
+    PreviewInvitationUseCase,
+    VerifyIdentifierUseCase,
+    InviteMemberUseCase,
+    AcceptInvitationUseCase,
+    RevokeAccessUseCase,
+    // Cross-feature (temporaire, cf. auth.module.ts)
+    UsersRepository,
+    BusinessPartiesRepository,
+  ],
+  exports: [
+    // Exportés pour être utilisés par d'autres features (auth, accounting)
+    OrganizationsRepository,
+    OrganizationMembershipsRepository,
+    OrganizationsService,
+  ],
+})
+export class OrganizationsModule {}
+```
+
+**Vérification** :
+```bash
+pnpm --filter api dev
+# → Nest application successfully started
+# → /docs : tous les endpoints organizations visibles
+```
+
+---
+
+## Fichiers `NEW` (à créer, absents du tree actuel)
+
+| # | Fichier | Vague |
+|---|---|---|
+| 1 | `use-cases/preview-invitation.use-case.spec.ts` | 4 |
+| 2 | `organizations/organizations.repository.spec.ts` | 2 |
+| 3 | `organizations/organizations.service.spec.ts` | 3 |
+
+Tous les autres fichiers existent physiquement — ils sont à **réécrire**
+(stub → implémentation).
+
+---
+
+## Fichiers `UPDATE` (existants, contenu incorrect)
+
+| # | Fichier | Raison |
+|---|---|---|
+| 1 | `organizations.permissions.ts` | Codes faux (`organizations.read` → `organization.read`) |
+| 2 | `organizations/organizations.repository.ts` | Ajouter `listUserOrgIds` |
+| 3 | `organizations/organizations.service.ts` | Fix RLS scoping + `TenantContext` au lieu de `RequestContext` |
+| 4 | `organizations.module.ts` | Ajouter les 20 providers + 8 controllers + exports |
+
+---
+
+## Vérifications globales après chaque vague
+
+```bash
+# 1. Typecheck strict
+pnpm --filter api typecheck
+
+# 2. Tests ciblés de la vague en cours
+pnpm --filter api test -- <pattern>
+
+# 3. Au bout de Vague 5
+pnpm --filter api test -- --coverage
+# → couverture globale ≥ 80%
+
+# 4. Au bout de Vague 6
+pnpm --filter api dev
+# → Swagger complet + routes fonctionnelles
+```
+
+---
+
+## Règles invariantes (rappel)
+
+1. **Zod est la source de vérité runtime.** Les classes OpenAPI ne servent
+   qu'à la doc. `ZodValidationPipe` valide les bodies.
+2. **Aucun stub dans le code livré.** Chaque case cochée = implémentation
+   complète + spec qui teste le happy path et au moins 1 cas d'erreur.
+3. **Aucune permission ad hoc.** Seuls les codes de
+   `ORGANIZATIONS_PERMISSIONS` sont utilisés par `@RequirePermission`.
+4. **Aucun `@RequirePermission` sur `/v1/me/*`.** Self-service uniquement.
+5. **Bypass RLS = `queryOneAsSystem` / `queryAsSystem`.**
+   - Autorisé : `findByTokenHash`, `markAccepted`, `findByIdSystem`,
+     `listUserOrgIds` (pré-chargement des orgIds).
+   - Interdit partout ailleurs.
+6. **Chaque use-case = spec complet.** Mock tous les repos. Couvre : happy
+   path, chaque throw (`NotFoundException`, `ConflictException`,
+   `ForbiddenException`, `BadRequestException`).
+7. **JSDoc exhaustive.** Docstring en tête + `@param` / `@returns` /
+   `@throws` sur chaque méthode publique. Pas de TODO placeholder.

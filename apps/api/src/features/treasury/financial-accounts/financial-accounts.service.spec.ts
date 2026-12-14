@@ -1,28 +1,61 @@
 /**
- * Rôle : Tests unitaires du service `financial_accounts`. Repository mocké via vi.fn(). Vérifie les règles d'application sans DB : validation, mapping, appel du dépôt avec le bon contexte, propagation des erreurs de contrainte.
+ * Tests unitaires du service `financial-accounts`.
  *
- * Dépend de :
- *   - apps/api/src/features/treasury/financial-accounts/financial-accounts.service.ts
- *
- * Ressources DB touchées : financial_accounts
- *
- * À implémenter :
- *   - describe('FinancialAccountsService', () => ...)
- *   - it('appelle repository.findById avec ctx et id')
- *   - it('propage les erreurs de contrainte telles quelles')
- *   - it('ne mute pas le contexte si l\'opération échoue')
- *   - it('valide les DTO avant d\'appeler le repository')
- *
- * À respecter :
- *   - Repository mocké via vi.fn() — aucune connexion DB.
- *   - Un service ne fait jamais de SQL : toute requête passe par le dépôt.
- *   - Coverage minimum 80% des branches.
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Vérifie la conversion de page repository vers le DTO partagé, la délégation
+ * tenant-aware des lectures individuelles et la traduction d'une ressource
+ * absente en erreur HTTP 404. Le repository est simulé.
  */
-import { describe, it } from 'vitest';
+import { NotFoundException } from '@nestjs/common';
+import { describe, expect, it, vi } from 'vitest';
 
-/** Tests financial-accounts.service.spec. */
-describe('financial-accounts.service.spec', () => {
-  it.todo('à implémenter selon le rôle ci-dessus');
+import type { TreasuryContext } from '../treasury.types';
+import type { FinancialAccountsRepository } from './financial-accounts.repository';
+import { FinancialAccountsService } from './financial-accounts.service';
+
+/**
+ * Contexte Treasury minimal simulant une organisation authentifiée.
+ */
+const ctx: TreasuryContext = {
+  userId: 'user-id',
+  organizationIds: ['organization-id'],
+  organizationId: 'organization-id',
+};
+
+describe('FinancialAccountsService', () => {
+  it('retourne la page avec le contrat DTO partagé sans dépendance de type repository', async () => {
+    const rows = [{ id: 'account-id', balance: '200.00' }];
+    const nextCursor = 'next-cursor';
+    const repo = { list: vi.fn().mockResolvedValue({ rows, nextCursor }) };
+    const service = new FinancialAccountsService(
+      repo as unknown as FinancialAccountsRepository,
+    );
+
+    await expect(
+      service.list(ctx, { limit: 25, includeClosed: false }),
+    ).resolves.toEqual({ rows, nextCursor });
+    expect(repo.list).toHaveBeenCalledWith(ctx, {
+      limit: 25,
+      includeClosed: false,
+    });
+  });
+
+  it('délègue la lecture au repository avec le contexte tenant', async () => {
+    const row = { id: 'account-id', balance: '200.00' };
+    const repo = { findById: vi.fn().mockResolvedValue(row) };
+    const service = new FinancialAccountsService(
+      repo as unknown as FinancialAccountsRepository,
+    );
+    await expect(service.findById(ctx, 'account-id')).resolves.toBe(row);
+    expect(repo.findById).toHaveBeenCalledWith(ctx, 'account-id');
+  });
+
+  it('retourne 404 pour un compte absent ou hors organisation', async () => {
+    const repo = { findById: vi.fn().mockResolvedValue(null) };
+    const service = new FinancialAccountsService(
+      repo as unknown as FinancialAccountsRepository,
+    );
+    await expect(service.findById(ctx, 'missing-id')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
 });

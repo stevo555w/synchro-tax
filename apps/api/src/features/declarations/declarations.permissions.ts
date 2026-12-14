@@ -14,7 +14,9 @@
 /** Catalogue des permissions de la feature declarations. */
 export const DECLARATIONS_PERMISSIONS = {
   READ: 'declarations.read',
-  WRITE: 'declarations.write',
+  PREPARE: 'declarations.prepare',
+  APPROVE: 'declarations.approve',
+  SUBMIT: 'declarations.submit',
 } as const;
 
 export type DeclarationsPermission =

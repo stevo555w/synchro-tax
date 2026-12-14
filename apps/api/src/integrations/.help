@@ -76,19 +76,20 @@ import type { Type } from '@nestjs/common';
 export const INTEGRATION_ADAPTERS = Symbol('INTEGRATION_ADAPTERS');
 
 /**
- * Token d'injection du **résolveur de secrets**. Implémenté en Phase 3.8
- * (Supabase Vault / Doppler / AWS Secrets Manager).
+ * Le token d'injection et le contrat du résolveur sont déclarés dans
+ * `common/secrets/secret-resolver.ts`. Le provider global de
+ * `CommonModule` utilise Supabase Vault.
  *
  * Interface :
  * ```typescript
  * interface SecretResolver {
+ *   store(plaintext: string, name: string, description: string): Promise<string>;
  *   resolve(reference: string): Promise<string>;
+ *   delete(reference: string): Promise<void>;
  * }
  * ```
  */
-export const INTEGRATION_SECRET_RESOLVER = Symbol(
-  'INTEGRATION_SECRET_RESOLVER',
-);
+export const SECRET_RESOLVER = Symbol('SECRET_RESOLVER');
 
 // ════════════════════════════════════════════════════════════════════════════
 // TYPES — CAPACITÉS
@@ -423,7 +424,7 @@ export class IntegrationTimeoutError extends Error {
  *   - **Retries** : `capabilities.max_retries` (0–10). Backoff
  *     exponentiel : `min(200 × 2^attempt, 5000)` ms.
  *   - **Secrets** : l'adaptateur résout `connection.secretReference` via
- *     `SecretResolver` (Phase 3.8). Aucun secret n'apparaît dans les logs.
+ *     `SecretResolver` commun. Aucun secret n'apparaît dans les logs.
  *   - **Append-only** : `integration_exchanges` est append-only (trigger
  *     `reject_mutation`). Best-effort : un échec d'INSERT ne bloque pas
  *     l'exécution.
@@ -1366,10 +1367,10 @@ export class IntegrationsModule {}
 
 | Worker | Utilisation |
 |---|---|
-| `payment-reconciler.worker.ts` | `execute({ capability: 'payment.status', ... })` pour les tentatives `pending` |
-| `notification-dispatcher.worker.ts` | `execute({ capability: 'messaging.sms.send', ... })` |
-| `exchange-rate-sync.worker.ts` | `execute({ capability: 'fx.rates.fetch', ... })` |
-| `obligation-generator.worker.ts` | *(indirect — génère des obligations qui déclencheront des notifications)* |
+| `payment-reconciler.cron.ts` | `execute({ capability: 'payment.status', ... })` pour les tentatives `pending` |
+| `notification-dispatcher.cron.ts` | `execute({ capability: 'messaging.sms.send', ... })` |
+| `sync-exchange-rates.cron.ts` | `execute({ capability: 'fx.rates.fetch', ... })` |
+| `obligation-generator.cron.ts` | *(indirect — génère des obligations qui déclencheront des notifications)* |
 
 ### 3.9 — `AppModule`
 

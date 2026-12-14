@@ -39,6 +39,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseUUIDPipe,
   Post,
   Query,
 } from '@nestjs/common';
@@ -170,7 +171,7 @@ export class MfaFactorsController {
   @ApiResponse({ status: 404, description: 'Facteur introuvable' })
   async confirm(
     @CurrentContext() ctx: RequestContext,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(ConfirmTotpSchema)) body: ConfirmTotpDto,
   ): Promise<MfaFactorResponseDto> {
     return this.factors.confirmTotp(ctx, ctx.userId!, id, body);
@@ -198,7 +199,7 @@ export class MfaFactorsController {
   @ApiResponse({ status: 404, description: 'Facteur introuvable' })
   async revoke(
     @CurrentContext() ctx: RequestContext,
-    @Param('id') id: string,
+    @Param('id', ParseUUIDPipe) id: string,
     @Body(new ZodValidationPipe(RevokeMfaFactorSchema))
     body: RevokeMfaFactorDto,
   ): Promise<MfaFactorResponseDto> {

@@ -27,6 +27,8 @@ cd "$ROOT"
 # ── Config ────────────────────────────────────────────────────────────────
 [ -f .env ] && { set -a; . .env; set +a; }
 URL="${API_PUBLIC_URL:-http://localhost:3001}"
+CONTRACTS_DIR="packages/contracts"
+RES_TS="$CONTRACTS_DIR/src/resources.ts"
 SPEC="packages/contracts/openapi.json"
 TYPES="packages/contracts/src/api.ts"
 MODE="${1:-fetch}"
@@ -72,6 +74,10 @@ else
   echo "  ⚠ openapi-typescript absent localement — fallback pnpm dlx (lent)"
   pnpm dlx openapi-typescript "$SPEC" -o "$TYPES"
 fi
+
+echo "[contracts] 3/3 · Génération du barrel ressources (resources.ts + JSDoc)..."
+pnpm exec tsx "$CONTRACTS_DIR/scripts/generate.ts"
+echo "  ✓ Barrel → $RES_TS"
 
 echo "  ✓ Types → $TYPES ($(wc -l < "$TYPES") lignes)"
 

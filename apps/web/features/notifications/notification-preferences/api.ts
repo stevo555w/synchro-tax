@@ -1,26 +1,25 @@
-/**
- * Rôle : Appels API pour `notification_preferences` : liste, détail, modification.
- *
- * Dépend de :
- *   - apps/web/lib/api/client.ts
- *
- * Ressources DB touchées : notification_preferences
- *
- * À implémenter :
- *   - export async function listNotificationPreferences()
- *   - export async function getNotificationPreferences(id: string)
- *   - export async function updateNotificationPreferences(id, dto)
- *
- * À respecter :
- *   - Utiliser fetch typé depuis lib/api/client.ts.
- *   - Jamais de logique métier ici — seulement appels HTTP.
- *
- * Migrations d'origine : 0019_channels_security
- */
-// api — squelette de module TS.
-// Voir le rôle ci-dessus pour les fonctions à implémenter.
+import { http } from '@/lib/api/client';
 
-/** Stub : à remplacer par l'implémentation réelle. */
-export function notImplemented(): never {
-  throw new Error('Not implemented: api');
-}
+export type NotificationPreferenceRecord = {
+  user_id: string;
+  event_type: string;
+  channel: 'in_app' | 'email' | 'sms' | 'push';
+  is_enabled: boolean;
+  updated_at: string;
+};
+
+export const notificationPreferencesApi = {
+  list: (limit = 200) =>
+    http.get<NotificationPreferenceRecord[]>('/v1/me/notification-preferences', {
+      query: { limit },
+    }),
+  setEnabled: (
+    eventType: string,
+    channel: NotificationPreferenceRecord['channel'],
+    isEnabled: boolean,
+  ) =>
+    http.patch<NotificationPreferenceRecord>(
+      `/v1/me/notification-preferences/${encodeURIComponent(eventType)}/${channel}`,
+      { isEnabled },
+    ),
+};

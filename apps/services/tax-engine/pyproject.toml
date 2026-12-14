@@ -1,7 +1,7 @@
 [project]
 name = "tax-engine"
 version = "0.1.0"
-description = "Add your description here"
+description = "Stateless Decimal-based evaluation of structured tax rules"
 readme = "README.md"
 authors = [
     { name = "Steve Junior", email = "ngninguioadeline@gmail.com" }
@@ -29,3 +29,6 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "ruff>=0.17.1",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

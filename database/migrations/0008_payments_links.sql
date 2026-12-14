@@ -9,6 +9,32 @@
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
 
+-- Annuaire des systèmes externes connus, avec le niveau de preuve de l'existence de leur API
+-- (documentée, sur demande, portail seul, inconnue) et les sources consultées.
+CREATE TABLE integration_providers (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code text NOT NULL UNIQUE CHECK (code ~ '^[a-z0-9_]+$'),
+  name text NOT NULL,
+  kind integration_kind NOT NULL,
+  country_codes char(2)[] NOT NULL DEFAULT '{}',
+  api_availability api_availability NOT NULL DEFAULT 'unknown',
+  docs_url text CHECK (docs_url IS NULL OR docs_url ~ '^https://'),
+  portal_url text CHECK (portal_url IS NULL OR portal_url ~ '^https://'),
+  evidence_note text NOT NULL CHECK (char_length(btrim(evidence_note)) > 0),
+  evidence_urls text[] NOT NULL DEFAULT '{}',
+  verified_on date NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT integration_providers_evidence CHECK (api_availability = 'unknown' OR cardinality(evidence_urls) > 0)
+);
+CREATE INDEX integration_providers_kind_idx ON integration_providers (kind);
+
+
+-- ---------------------------------------------------------------------------
+-- Connexions d'intégration par organisation
+-- Le jeton d'accès à une API fiscale est propre à chaque contribuable : une connexion
+-- peut donc appartenir à une organisation (organization_id) ou à la plateforme (NULL).
+-- ---------------------------------------------------------------------------
+
 -- Connexions d'intégration. Aucune connexion de production ne peut être activée sans accès
 -- confirmé et preuve. Aucun secret : seulement une référence vers le coffre.
 CREATE TABLE integration_connections (
@@ -23,6 +49,11 @@ CREATE TABLE integration_connections (
   access_confirmed boolean NOT NULL DEFAULT false,
   evidence_reference text,
   owner_contact text,
+  organization_id uuid REFERENCES organizations (id);
+  provider_id uuid REFERENCES integration_providers (id),
+  country_code char(2) REFERENCES countries (code),
+  secret_rotated_at timestamptz,
+  secret_expires_at timestamptz;
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT integration_connections_production_needs_proof CHECK (
@@ -32,6 +63,31 @@ CREATE TABLE integration_connections (
 );
 -- BEFORE update : Met à jour updated_at à chaque modification.
 CREATE TRIGGER integration_connections_set_updated_at BEFORE UPDATE ON integration_connections FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+CREATE INDEX integration_connections_org_idx ON integration_connections (organization_id) WHERE organization_id IS NOT NULL;
+CREATE INDEX integration_connections_provider_idx ON integration_connections (provider_id) WHERE provider_id IS NOT NULL;
+
+
+-- Une route correspond à son type de capacité et respecte la propriété de la connexion.
+CREATE OR REPLACE FUNCTION integration_route_guard() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  v_code text;
+  v_conn_org uuid;
+BEGIN
+  IF NEW.capability_id IS NOT NULL THEN
+    SELECT cap.capability_code, c.organization_id INTO v_code, v_conn_org
+    FROM integration_capabilities cap JOIN integration_connections c ON c.id = cap.connection_id
+    WHERE cap.id = NEW.capability_id;
+    IF v_code IS DISTINCT FROM NEW.capability_code THEN
+      RAISE EXCEPTION 'the route capability does not match the capability type' USING ERRCODE = '23514';
+    END IF;
+    IF v_conn_org IS NOT NULL AND NEW.organization_id IS DISTINCT FROM v_conn_org THEN
+      RAISE EXCEPTION 'a connection owned by an organization is routable only for that organization' USING ERRCODE = '23514';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
 
 -- Prestataires de paiement. Un prestataire réel exige une connexion d'intégration ; le prestataire
 -- sandbox est signalé et ses reçus aussi.

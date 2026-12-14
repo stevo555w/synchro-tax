@@ -85,6 +85,7 @@ EXCLUDED_FROM_0022 = {
         {
             "integration_plans",
             "integration_subscriptions",
+            "auth_verification_deliveries",
         }
     ),
     "columns": frozenset(
@@ -199,6 +200,7 @@ EXCLUDED_FROM_0022 = {
         {
             # ── 0024 : projection publique de la marketplace ──────────────────
             "v_public_organizations",
+            "v_public_catalog_items",
         }
     ),
     "functions": frozenset(
@@ -357,7 +359,7 @@ out = []
 
 
 def column_text(tbl, col, enum_labels):
-    text = D.COLUMN_RULES_EXACT.get(col)
+    text = D.COLUMN_RULES_SCOPED.get((tbl, col)) or D.COLUMN_RULES_EXACT.get(col)
     if text is None:
         if (tbl, col) in fk_by_col:
             rt, rc = fk_by_col[(tbl, col)]

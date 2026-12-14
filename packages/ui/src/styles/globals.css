@@ -7,76 +7,434 @@
 @source "../../../components/**/*.{ts,tsx}";
 @source "../**/*.{ts,tsx}";
 
+/* ═══════════════════════════════════════════════════════════════════════════
+ * UTILITAIRE — no-scrollbar
+ * ═══════════════════════════════════════════════════════════════════════════ */
+@utility no-scrollbar {
+  scrollbar-width: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * FormAlert — ring d'attention par variante
+ *
+ * Utilisé par `<FormAlert>` (form-alert.tsx). À chaque nouvelle alerte,
+ * un ring coloré pulse autour du bloc pendant 1.8s pour attirer
+ * l'attention (l'utilisateur voit immédiatement où l'alerte est
+ * apparue, même sur un form long).
+ *
+ * ⚠️ Un keyframe unique — `--alert-ring-color` est défini par chaque
+ *    classe de variante (`form-{variant}-ring`), puis consommé par
+ *    `color-mix()` dans `box-shadow`. Évite la duplication × 4.
+ *
+ * ⚠️ Couleurs alignées sur les tokens GUC :
+ *      error   → var(--destructive)
+ *      success → oklch(0.596 0.145 163.225)    (emerald-600)
+ *      info    → oklch(0.685 0.169 237.323)    (sky-600)
+ *      warning → oklch(0.666 0.179 58.318)     (amber-600)
+ *
+ * ⚠️ `prefers-reduced-motion: reduce` — animation désactivée.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+@keyframes form-alert-ring {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--alert-ring-color) 0%, transparent);
+  }
+
+  35% {
+    box-shadow: 0 0 0 4px color-mix(in oklab, var(--alert-ring-color) 38%, transparent);
+  }
+}
+
+.form-error-ring {
+  --alert-ring-color: var(--destructive);
+  animation: form-alert-ring 1.8s ease-out;
+}
+
+.form-success-ring {
+  --alert-ring-color: oklch(0.596 0.145 163.225);
+  animation: form-alert-ring 1.8s ease-out;
+}
+
+.form-info-ring {
+  --alert-ring-color: oklch(0.685 0.169 237.323);
+  animation: form-alert-ring 1.8s ease-out;
+}
+
+.form-warning-ring {
+  --alert-ring-color: oklch(0.666 0.179 58.318);
+  animation: form-alert-ring 1.8s ease-out;
+}
+
+[data-slot='field'][data-variant='underline'] [data-slot='field-control'] {
+  position: relative;
+}
+
+[data-slot='field'][data-variant='underline'] [data-slot='field-control']::after {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  background-color: var(--primary);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 300ms;
+  pointer-events: none;
+  content: '';
+}
+
+[data-slot='field'][data-variant='underline'][data-invalid='true']
+  [data-slot='field-control']::after {
+  background-color: var(--destructive);
+}
+
+[data-slot='field'][data-variant='underline']:has(
+    input:not([type='file']):focus-visible,
+    textarea:focus-visible
+  )
+  [data-slot='field-control']::after {
+  transform: scaleX(1);
+}
+
+@keyframes form-submit-progress {
+  0% {
+    clip-path: inset(0 100% 0 0);
+  }
+
+  100% {
+    clip-path: inset(0 8% 0 0);
+  }
+}
+
+.form-submit-track-content,
+.form-submit-fill-content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+.form-submit-track-content {
+  position: relative;
+  z-index: 0;
+}
+
+.form-submit-progress {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  background-color: var(--primary);
+  clip-path: inset(0 100% 0 0);
+  pointer-events: none;
+}
+
+.form-submit-progress-pending {
+  animation: form-submit-progress 12s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.form-submit-progress-complete {
+  clip-path: inset(0);
+  transition: clip-path 180ms ease-out;
+}
+
+.form-submit-fill-content {
+  position: absolute;
+  inset: 0;
+  color: var(--primary-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .form-error-ring,
+  .form-success-ring,
+  .form-info-ring,
+  .form-warning-ring {
+    animation: none;
+  }
+
+  .form-submit-progress-pending {
+    clip-path: inset(0 8% 0 0);
+    animation: none;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Institutional Enterprise Anchor — palette (hex → OKLCH)
+ *
+ *   Surfaces  : #f8f9ff / #ffffff / #f1f5f9 / #e2e8f0
+ *   Texte     : #0b1c30 (foreground) / #64748b (muted)
+ *   Brand     : #123b63 (navy profond — sidebar-primary, accent-foreground)
+ *   Action    : #2878b8 (cobalt — primary, ring, chart-1)
+ *   Tint      : #eaf3fb (secondary, accent, sidebar-accent)
+ *   Danger    : #dc2626 → red-600 Tailwind (destructive)
+ *
+ * ⚠️ Pas de tokens --info / --success / --warning / --error dans le
+ *    thème original. Ajoutés ci-dessous depuis AfriConnect pour
+ *    supporter les états sémantiques dans les composants.
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * ROOT — light theme
+ * ═══════════════════════════════════════════════════════════════════════════ */
 :root {
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0.008 326);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0.008 326);
+  --font-organization-inter: 'Inter', ui-sans-serif, system-ui, sans-serif;
+  --font-organization-manrope: var(--font-manrope, 'Manrope'), ui-sans-serif, system-ui, sans-serif;
+  --font-organization-geist: 'Geist', ui-sans-serif, system-ui, sans-serif;
+
+  /* Surfaces */
+  --background: oklch(0.985 0.008 250); /* #f8f9ff */
+  --foreground: oklch(0.2 0.03 250); /* #0b1c30 */
+  --card: oklch(1 0 0); /* #ffffff */
+  --card-foreground: oklch(0.2 0.03 250);
   --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0.008 326);
-  --primary: oklch(0.212 0.019 322.12);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.96 0.003 325.6);
-  --secondary-foreground: oklch(0.212 0.019 322.12);
-  --muted: oklch(0.96 0.003 325.6);
-  --muted-foreground: oklch(0.542 0.034 322.5);
-  --accent: oklch(0.96 0.003 325.6);
-  --accent-foreground: oklch(0.212 0.019 322.12);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0.005 325.62);
-  --input: oklch(0.922 0.005 325.62);
-  --ring: oklch(0.711 0.019 323.02);
-  --chart-1: oklch(0.879 0.169 91.605);
-  --chart-2: oklch(0.769 0.188 70.08);
+  --popover-foreground: oklch(0.2 0.03 250);
+
+  /* Primary — cobalt action */
+  --primary: oklch(0.55 0.13 245); /* #2878b8 */
+  --primary-foreground: oklch(1 0 0);
+
+  /* Secondary — soft blue tint */
+  --secondary: oklch(0.96 0.015 245); /* #eaf3fb */
+  --secondary-foreground: oklch(0.32 0.07 248); /* #123b63 */
+
+  /* Muted — neutral sub-surface */
+  --muted: oklch(0.968 0.007 247); /* #f1f5f9 */
+  --muted-foreground: oklch(0.554 0.023 257); /* #64748b */
+
+  /* Accent — hover/focus fills */
+  --accent: oklch(0.96 0.015 245); /* #eaf3fb */
+  --accent-foreground: oklch(0.32 0.07 248); /* #123b63 */
+
+  /* Destructive — Tailwind red-600 */
+  --destructive: oklch(0.577 0.245 27.325); /* #dc2626 */
+  --destructive-foreground: oklch(0.97 0.014 254.6);
+
+  /* NEW — Sémantiques étendues (depuis AfriConnect) */
+  --success: oklch(0.596 0.145 163.225); /* emerald-600 */
+  --success-foreground: oklch(0.97 0.014 254.6);
+  --warning: oklch(0.666 0.179 58.318); /* amber-600 */
+  --warning-foreground: oklch(0.97 0.014 254.6);
+  --info: oklch(0.685 0.169 237.323); /* sky-600 */
+  --info-foreground: oklch(0.97 0.014 254.6);
+
+  /* Borders & focus */
+  --border: oklch(0.929 0.007 247); /* #e2e8f0 */
+  --input: oklch(0.929 0.007 247);
+  --ring: oklch(0.55 0.13 245); /* #2878b8 */
+
+  /* Charts */
+  --chart-1: oklch(0.55 0.13 245);
+  --chart-2: oklch(0.596 0.145 163.225);
   --chart-3: oklch(0.666 0.179 58.318);
-  --chart-4: oklch(0.555 0.163 48.998);
-  --chart-5: oklch(0.473 0.137 46.201);
-  --radius: 0.875rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0.008 326);
-  --sidebar-primary: oklch(0.212 0.019 322.12);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.96 0.003 325.6);
-  --sidebar-accent-foreground: oklch(0.212 0.019 322.12);
-  --sidebar-border: oklch(0.922 0.005 325.62);
-  --sidebar-ring: oklch(0.711 0.019 323.02);
+  --chart-4: oklch(0.577 0.245 27.325);
+  --chart-5: oklch(0.554 0.023 257);
+
+  /* Radius — base 8px (inputs/buttons = rounded-lg) */
+  --radius: 0.5rem;
+
+  /* Sidebar */
+  --sidebar: oklch(1 0 0);
+  --sidebar-foreground: oklch(0.2 0.03 250);
+  --sidebar-primary: oklch(0.32 0.07 248);
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.96 0.015 245);
+  --sidebar-accent-foreground: oklch(0.32 0.07 248);
+  --sidebar-border: oklch(0.929 0.007 247);
+  --sidebar-ring: oklch(0.55 0.13 245);
+
+  /* NEW — Ombres (depuis AfriConnect, teintées cobalt) */
+  --shadow-color: rgba(40, 120, 184, 0.08);
+  --shadow-sm: 0 1px 3px rgba(40, 120, 184, 0.08);
+  --shadow-md: 0 4px 12px rgba(40, 120, 184, 0.12);
+  --shadow-card: 0 4px 6px -1px var(--shadow-color), 0 2px 4px -1px var(--shadow-color);
+  --shadow-card-hover: 0 10px 15px -3px var(--shadow-color), 0 4px 6px -2px var(--shadow-color);
+
+  /* NEW — Dimensions layout (depuis AfriConnect) */
+  --topbar-height: 64px;
+  --sidebar-width: 280px;
+  --right-panel-width: 320px;
 }
 
+/* ═══════════════════════════════════════════════════════════════════════════
+ * DARK — navy enterprise
+ * ═══════════════════════════════════════════════════════════════════════════ */
 .dark {
-  --background: oklch(0.145 0.008 326);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.212 0.019 322.12);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.212 0.019 322.12);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0.005 325.62);
-  --primary-foreground: oklch(0.212 0.019 322.12);
-  --secondary: oklch(0.263 0.024 320.12);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.263 0.024 320.12);
-  --muted-foreground: oklch(0.711 0.019 323.02);
-  --accent: oklch(0.263 0.024 320.12);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.542 0.034 322.5);
-  --chart-1: oklch(0.879 0.169 91.605);
-  --chart-2: oklch(0.769 0.188 70.08);
-  --chart-3: oklch(0.666 0.179 58.318);
-  --chart-4: oklch(0.555 0.163 48.998);
-  --chart-5: oklch(0.473 0.137 46.201);
-  --sidebar: oklch(0.212 0.019 322.12);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.263 0.024 320.12);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.542 0.034 322.5);
+  /* Surfaces */
+  --background: oklch(17.235% 0.0201 242.362); /* #0f2e4d */
+  --foreground: oklch(0.96 0.015 250); /* #eaf1ff */
+  --card: oklch(26.112% 0.01426 248.425); /* #123b63 */
+  --card-foreground: oklch(0.96 0.015 250);
+  --popover: oklch(17.235% 0.0201 242.362);
+  --popover-foreground: oklch(0.96 0.015 250);
+
+  /* Primary — cobalt with a white, high-contrast label */
+  --primary: oklch(0.55 0.13 245);
+  --primary-foreground: oklch(1 0 0);
+
+  /* Secondary — mid slate */
+  --secondary: oklch(0.33 0.025 250);
+  --secondary-foreground: oklch(0.96 0.015 250);
+
+  /* Muted */
+  --muted: oklch(0.33 0.025 250);
+  --muted-foreground: oklch(0.83 0.065 245);
+
+  /* Accent */
+  --accent: oklch(0.33 0.025 250);
+  --accent-foreground: oklch(0.96 0.015 250);
+
+  /* Destructive — lighter red */
+  --destructive: oklch(0.66 0.16 27);
+  --destructive-foreground: oklch(0.97 0.014 254.6);
+
+  /* NEW — Sémantiques étendues dark (depuis AfriConnect) */
+  --success: oklch(0.696 0.17 162.48); /* emerald-400 */
+  --success-foreground: oklch(0.97 0.014 254.6);
+  --warning: oklch(0.828 0.189 84.429); /* amber-400 */
+  --warning-foreground: oklch(0.2 0.03 250);
+  --info: oklch(0.746 0.16 232.661); /* sky-400 */
+  --info-foreground: oklch(0.97 0.014 254.6);
+
+  /* Borders & focus */
+  --border: oklch(0.96 0.015 250 / 16%);
+  --input: oklch(0.96 0.015 250 / 20%);
+  --ring: oklch(0.67 0.12 245);
+
+  /* Charts */
+  --chart-1: oklch(0.67 0.12 245);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.828 0.189 84.429);
+  --chart-4: oklch(0.704 0.191 22.216);
+  --chart-5: oklch(0.83 0.065 245);
+
+  /* Sidebar */
+  --sidebar: oklch(0.27 0.05 245);
+  --sidebar-foreground: oklch(0.96 0.015 250);
+  --sidebar-primary: oklch(0.67 0.12 245);
+  --sidebar-primary-foreground: oklch(0.18 0.035 250);
+  --sidebar-accent: oklch(0.33 0.025 250);
+  --sidebar-accent-foreground: oklch(0.96 0.015 250);
+  --sidebar-border: oklch(0.96 0.015 250 / 16%);
+  --sidebar-ring: oklch(0.67 0.12 245);
+
+  /* NEW — Ombres dark */
+  --shadow-color: rgba(0, 0, 0, 0.5);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.5);
+  --shadow-card: 0 4px 6px -1px var(--shadow-color), 0 2px 4px -1px var(--shadow-color);
+  --shadow-card-hover: 0 10px 15px -3px var(--shadow-color), 0 4px 6px -2px var(--shadow-color);
 }
 
+/*
+ * Thème des portails organisationnels.
+ *
+ * Les valeurs privées viennent du HTML SSR et contiennent les deux palettes.
+ * La classe `.dark` de next-themes ne change que les références CSS, pas les
+ * attributs inline rendus par React.
+ */
+.organization-theme {
+  --primary: var(--org-light-primary);
+  --primary-foreground: var(--org-light-primary-foreground);
+  --foreground: var(--org-light-foreground);
+  --background: var(--org-light-background);
+  --card: var(--org-light-card);
+  --card-foreground: var(--org-light-card-foreground);
+  --popover: var(--org-light-popover);
+  --popover-foreground: var(--org-light-popover-foreground);
+  --secondary: var(--org-light-secondary);
+  --secondary-foreground: var(--org-light-secondary-foreground);
+  --accent: var(--org-light-accent);
+  --accent-foreground: var(--org-light-accent-foreground);
+  --destructive: var(--org-light-destructive);
+  --destructive-foreground: var(--org-light-destructive-foreground);
+  --success: var(--org-light-success);
+  --success-foreground: var(--org-light-success-foreground);
+  --warning: var(--org-light-warning);
+  --warning-foreground: var(--org-light-warning-foreground);
+  --info: var(--org-light-info);
+  --info-foreground: var(--org-light-info-foreground);
+  --muted: var(--org-light-muted);
+  --muted-foreground: var(--org-light-muted-foreground);
+  --border: var(--org-light-border);
+  --input: var(--org-light-input);
+  --ring: var(--org-light-ring);
+  --chart-1: var(--org-light-chart-1);
+  --chart-2: var(--org-light-chart-2);
+  --chart-3: var(--org-light-chart-3);
+  --chart-4: var(--org-light-chart-4);
+  --chart-5: var(--org-light-chart-5);
+  --sidebar: var(--org-light-sidebar);
+  --sidebar-foreground: var(--org-light-sidebar-foreground);
+  --sidebar-primary: var(--org-light-sidebar-primary);
+  --sidebar-primary-foreground: var(--org-light-sidebar-primary-foreground);
+  --sidebar-accent: var(--org-light-sidebar-accent);
+  --sidebar-accent-foreground: var(--org-light-sidebar-accent-foreground);
+  --sidebar-border: var(--org-light-sidebar-border);
+  --sidebar-ring: var(--org-light-sidebar-ring);
+  --shadow-color: var(--org-light-shadow-color);
+  --shadow-sm: var(--org-light-shadow-sm);
+  --shadow-md: var(--org-light-shadow-md);
+  --shadow-card: var(--org-light-shadow-card);
+  --shadow-card-hover: var(--org-light-shadow-card-hover);
+}
+
+.dark .organization-theme {
+  --primary: var(--org-dark-primary);
+  --primary-foreground: var(--org-dark-primary-foreground);
+  --foreground: var(--org-dark-foreground);
+  --background: var(--org-dark-background);
+  --card: var(--org-dark-card);
+  --card-foreground: var(--org-dark-card-foreground);
+  --popover: var(--org-dark-popover);
+  --popover-foreground: var(--org-dark-popover-foreground);
+  --secondary: var(--org-dark-secondary);
+  --secondary-foreground: var(--org-dark-secondary-foreground);
+  --accent: var(--org-dark-accent);
+  --accent-foreground: var(--org-dark-accent-foreground);
+  --destructive: var(--org-dark-destructive);
+  --destructive-foreground: var(--org-dark-destructive-foreground);
+  --success: var(--org-dark-success);
+  --success-foreground: var(--org-dark-success-foreground);
+  --warning: var(--org-dark-warning);
+  --warning-foreground: var(--org-dark-warning-foreground);
+  --info: var(--org-dark-info);
+  --info-foreground: var(--org-dark-info-foreground);
+  --muted: var(--org-dark-muted);
+  --muted-foreground: var(--org-dark-muted-foreground);
+  --border: var(--org-dark-border);
+  --input: var(--org-dark-input);
+  --ring: var(--org-dark-ring);
+  --chart-1: var(--org-dark-chart-1);
+  --chart-2: var(--org-dark-chart-2);
+  --chart-3: var(--org-dark-chart-3);
+  --chart-4: var(--org-dark-chart-4);
+  --chart-5: var(--org-dark-chart-5);
+  --sidebar: var(--org-dark-sidebar);
+  --sidebar-foreground: var(--org-dark-sidebar-foreground);
+  --sidebar-primary: var(--org-dark-sidebar-primary);
+  --sidebar-primary-foreground: var(--org-dark-sidebar-primary-foreground);
+  --sidebar-accent: var(--org-dark-sidebar-accent);
+  --sidebar-accent-foreground: var(--org-dark-sidebar-accent-foreground);
+  --sidebar-border: var(--org-dark-sidebar-border);
+  --sidebar-ring: var(--org-dark-sidebar-ring);
+  --shadow-color: var(--org-dark-shadow-color);
+  --shadow-sm: var(--org-dark-shadow-sm);
+  --shadow-md: var(--org-dark-shadow-md);
+  --shadow-card: var(--org-dark-shadow-card);
+  --shadow-card-hover: var(--org-dark-shadow-card-hover);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * THEME — mapping vers Tailwind v4
+ * ═══════════════════════════════════════════════════════════════════════════ */
 @theme inline {
+  /* Base */
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -92,6 +450,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -100,13 +459,16 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* NEW — Sémantiques étendues */
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+
+  /* Sidebar */
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -115,19 +477,747 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --font-sans: var(--font-sans);
-  --font-heading: var(--font-heading);
+
+  /* NEW — Palette Primary (cobalt/sky family, primary-600 = #2878b8) */
+  --color-primary-50: #f0f9ff;
+  --color-primary-100: #e0f2fe;
+  --color-primary-200: #bae6fd;
+  --color-primary-300: #7dd3fc;
+  --color-primary-400: #38bdf8;
+  --color-primary-500: #0ea5e9;
+  --color-primary-600: #2878b8;
+  --color-primary-700: #0369a1;
+  --color-primary-800: #075985;
+  --color-primary-900: #0c4a6e;
+  --color-primary-950: #082f49;
+
+  /* NEW — Palette Secondary (slate family) */
+  --color-secondary-50: #f8fafc;
+  --color-secondary-100: #f1f5f9;
+  --color-secondary-200: #e2e8f0;
+  --color-secondary-300: #cbd5e1;
+  --color-secondary-400: #94a3b8;
+  --color-secondary-500: #64748b;
+  --color-secondary-600: #475569;
+  --color-secondary-700: #334155;
+  --color-secondary-800: #1e293b;
+  --color-secondary-900: #0f172a;
+  --color-secondary-950: #020617;
+
+  /* NEW — Palette Accent (cobalt tint, same scale as primary) */
+  --color-accent-50: #f0f9ff;
+  --color-accent-100: #e0f2fe;
+  --color-accent-200: #bae6fd;
+  --color-accent-300: #7dd3fc;
+  --color-accent-400: #38bdf8;
+  --color-accent-500: #0ea5e9;
+  --color-accent-600: #2878b8;
+  --color-accent-700: #0369a1;
+  --color-accent-800: #075985;
+  --color-accent-900: #0c4a6e;
+  --color-accent-950: #082f49;
+
+  /* NEW — Palette Success (emerald) */
+  --color-success-50: #ecfdf5;
+  --color-success-100: #d1fae5;
+  --color-success-200: #a7f3d0;
+  --color-success-300: #6ee7b7;
+  --color-success-400: #34d399;
+  --color-success-500: #10b981;
+  --color-success-600: #059669;
+  --color-success-700: #047857;
+  --color-success-800: #065f46;
+  --color-success-900: #064e3b;
+  --color-success-950: #022c22;
+
+  /* NEW — Palette Warning (amber) */
+  --color-warning-50: #fffbeb;
+  --color-warning-100: #fef3c7;
+  --color-warning-200: #fde68a;
+  --color-warning-300: #fcd34d;
+  --color-warning-400: #fbbf24;
+  --color-warning-500: #f59e0b;
+  --color-warning-600: #d97706;
+  --color-warning-700: #b45309;
+  --color-warning-800: #92400e;
+  --color-warning-900: #78350f;
+  --color-warning-950: #451a03;
+
+  /* NEW — Palette Info (sky) */
+  --color-info-50: #f0f9ff;
+  --color-info-100: #e0f2fe;
+  --color-info-200: #bae6fd;
+  --color-info-300: #7dd3fc;
+  --color-info-400: #38bdf8;
+  --color-info-500: #0ea5e9;
+  --color-info-600: #0284c7;
+  --color-info-700: #0369a1;
+  --color-info-800: #075985;
+  --color-info-900: #0c4a6e;
+  --color-info-950: #082f49;
+
+  /* NEW — Palette Destructive (red) */
+  --color-destructive-50: #fef2f2;
+  --color-destructive-100: #fee2e2;
+  --color-destructive-200: #fecaca;
+  --color-destructive-300: #fca5a5;
+  --color-destructive-400: #f87171;
+  --color-destructive-500: #ef4444;
+  --color-destructive-600: #dc2626;
+  --color-destructive-700: #b91c1c;
+  --color-destructive-800: #991b1b;
+  --color-destructive-900: #7f1d1d;
+  --color-destructive-950: #450a0a;
+
+  /* NEW — Palette Neutral (slate) */
+  --color-neutral-50: #f8fafc;
+  --color-neutral-100: #f1f5f9;
+  --color-neutral-200: #e2e8f0;
+  --color-neutral-300: #cbd5e1;
+  --color-neutral-400: #94a3b8;
+  --color-neutral-500: #64748b;
+  --color-neutral-600: #475569;
+  --color-neutral-700: #334155;
+  --color-neutral-800: #1e293b;
+  --color-neutral-900: #0f172a;
+  --color-neutral-950: #020617;
+
+  --font-serif: var(--font-anthropic-serif, ui-serif, Georgia, serif);
+  --font-mono: var(--font-anthropic-mono, ui-monospace, SFMono-Regular, monospace);
+
+  /* NEW — Ombres (depuis AfriConnect) */
+  --shadow-sm: var(--shadow-sm);
+  --shadow-md: var(--shadow-md);
+  --shadow-card: var(--shadow-card);
+  --shadow-card-hover: var(--shadow-card-hover);
+
+  /* NEW — Animations (depuis AfriConnect) */
+  --animate-shimmer: shimmer 2s infinite;
+  --animate-float: float 12s ease-in-out infinite;
+  --animate-float-delayed: float-delayed 14s ease-in-out infinite;
+  --animate-fade-in: fade-in 0.3s ease-out;
+  --animate-shake: shake 0.4s ease-in-out 0s 2;
 }
 
+/*
+ * Radius — NON-inline (délibérément séparé du @theme inline ci-dessus).
+ * Les polices sont également non-inline pour que `font-sans` et
+ * `font-heading` puissent être surchargées par un thème scoped.
+ *
+ * ⚠️ **Pourquoi pas dans `@theme inline`** — Tailwind v4 avec `inline`
+ *    substitue la valeur calculée directement dans la classe utilitaire :
+ *    `.rounded-2xl { border-radius: calc(var(--radius) * 1.8) }`. La
+ *    classe ne lit alors JAMAIS `var(--radius-2xl)`, et un override
+ *    inline `--radius-2xl: 2rem` sur un wrapper ne fait rien.
+ *
+ *    En déplaçant les tokens dans un `@theme` normal, Tailwind émet
+ *    `:root { --radius-2xl: calc(var(--radius) * 1.8) }` ET
+ *    `.rounded-2xl { border-radius: var(--radius-2xl) }` — l'override
+ *    inline marche à nouveau.
+ *
+ * ⚠️ **`rounded-none` et `rounded-full` inchangés** — ces deux classes
+ *    n'utilisent pas `--radius-*` (elles hardcodent `0` et
+ *    `calc(infinity * 1px)`). Elles gardent leur sémantique quel que
+ *    soit le variant du tenant.
+ */
+@theme {
+  --font-sans: var(--font-organization-manrope, ui-sans-serif, system-ui, sans-serif);
+  --font-heading: var(--font-organization-manrope, ui-sans-serif, system-ui, sans-serif);
+  --radius-xs: calc(var(--radius) * 0.4);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* ============================================================================
+   4. RÈGLES DE BASE
+   ============================================================================ */
 @layer base {
   * {
     @apply border-border outline-ring/50;
+    box-sizing: border-box;
   }
+
+  html {
+    @apply font-sans;
+    height: 100%;
+  }
+
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans;
+    margin: 0;
+    padding: 0;
+    line-height: 1.5;
+    min-height: 100%;
+    transition:
+      background-color 0.3s ease,
+      color 0.2s ease;
   }
+
+  #root {
+    height: 100%;
+  }
+
+  h1,
+  h2 {
+    @apply font-heading text-foreground;
+    font-weight: 600;
+  }
+
+  a {
+    text-decoration: none;
+    color: inherit;
+  }
+
   button:not(:disabled),
   [role='button']:not(:disabled) {
     cursor: pointer;
+  }
+
+  button {
+    font-family: inherit;
+  }
+
+  img {
+    max-width: 100%;
+    height: auto;
+  }
+
+  /* Sélection de texte aux couleurs de la marque */
+  ::selection {
+    background-color: var(--color-primary-200);
+    color: var(--color-primary-800);
+  }
+
+  .dark ::selection {
+    background-color: var(--color-primary-700);
+    color: var(--color-neutral-50);
+  }
+
+  :root {
+    transition:
+      background-color 0.3s ease,
+      color 0.2s ease,
+      border-color 0.2s ease;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Shimmer text — texte avec balayage lumineux continu
+ *
+ * Utilisé par <FormTransitionStatus> et tout autre état de chargement
+ * (messages « Génération… », « Vérification… », etc.).
+ *
+ * Pattern shadcn officiel :
+ *   - `.shimmer`            → base : animation + gradient clip-text
+ *   - `.shimmer-spread-N`   → largeur de la bande lumineuse (N%)
+ *   - `.shimmer-color-X`    → couleur du highlight (par défaut :
+ *                             currentColor / foreground)
+ *
+ * ⚠️ **Base color visible** — contrairement à un shimmer sur fond
+ *    sombre (qui rend le texte invisible hors du highlight), ici la
+ *    couleur de base reste lisible (muted-foreground) et la bande
+ *    lumineuse passe par-dessus. Le message reste lisible 100 % du
+ *    temps.
+ *
+ * ⚠️ **prefers-reduced-motion** — désactive complètement l'animation
+ *    et restaure le texte statique en couleur de base (WCAG 2.3.3).
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+@keyframes shimmer-text-sweep {
+  /* Le fond en 200% balaie le texte sans rester longtemps hors champ. */
+  0% {
+    background-position: 112% center;
+  }
+  100% {
+    background-position: -12% center;
+  }
+}
+
+@utility shimmer {
+  /* Valeurs par défaut — overrideables par .shimmer-spread-N / .shimmer-color-X */
+  --_shimmer-spread: 12%;
+  --_shimmer-color: var(--color-foreground);
+  --_shimmer-base: var(--color-muted-foreground);
+
+  /* Bande lumineuse qui balaye de gauche à droite */
+  background-image: linear-gradient(
+    90deg,
+    var(--_shimmer-base) 0%,
+    var(--_shimmer-base) calc(50% - var(--_shimmer-spread)),
+    var(--_shimmer-color) 50%,
+    var(--_shimmer-base) calc(50% + var(--_shimmer-spread)),
+    var(--_shimmer-base) 100%
+  );
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+
+  /* Balayage continu (2s = allure apaisante pour un état de chargement) */
+  animation: shimmer-text-sweep 2s linear infinite;
+}
+
+/* ── Variantes de largeur de bande ──────────────────────────────────── */
+@utility shimmer-spread-4 {
+  --_shimmer-spread: 4%; /* bande étroite, effet « radar fin » */
+}
+
+@utility shimmer-spread-24 {
+  --_shimmer-spread: 24%; /* bande large, effet « aurore » */
+}
+
+/* ── Variantes de couleur ──────────────────────────────────────────── */
+@utility shimmer-color-primary {
+  --_shimmer-color: var(--color-primary);
+}
+
+@utility shimmer-color-foreground {
+  --_shimmer-color: var(--color-foreground);
+}
+
+/* ── Accessibilité — préférence reduced-motion ─────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  .shimmer,
+  [class*='shimmer-spread-'],
+  [class*='shimmer-color-'] {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: var(--_shimmer-base);
+    color: var(--_shimmer-base);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * Skeleton bar shimmer — barres de chargement avec balayage lumineux
+ *
+ * Utilisé par <LoadingRows> et tout autre squelette de données (tableau,
+ * liste, card). Complète `shimmer` (réservé au TEXTE, `background-clip:
+ * text`) par une variante adaptée aux BLOCS (`background-clip: border-box`).
+ *
+ * ⚠️ **Base + highlight** — la couleur de base est `muted` (surface
+ *    discrète), le highlight est un mélange `muted + foreground/15%`
+ *    pour un contraste subtil sans agressivité. Plus organique que
+ *    `animate-pulse` (qui fait clignoter toute la barre uniformément).
+ *
+ * ⚠️ **prefers-reduced-motion** — la barre reste visible en `bg-muted`
+ *    uni (déjà compatible avec un écran qui a désactivé les animations).
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+@keyframes skeleton-shimmer-sweep {
+  /* Même trajet resserré que le shimmer texte, pour garder la barre visible. */
+  0% {
+    background-position: 112% 0;
+  }
+  100% {
+    background-position: -12% 0;
+  }
+}
+
+@utility skeleton-shimmer {
+  --_skeleton-base: var(--color-muted);
+  --_skeleton-highlight: color-mix(in oklab, var(--color-muted) 60%, var(--color-foreground) 15%);
+
+  background-color: var(--_skeleton-base);
+  background-image: linear-gradient(
+    90deg,
+    var(--_skeleton-base) 0%,
+    var(--_skeleton-base) 40%,
+    var(--_skeleton-highlight) 50%,
+    var(--_skeleton-base) 60%,
+    var(--_skeleton-base) 100%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer-sweep 2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-shimmer {
+    animation: none;
+    background-image: none;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * SCROLLBARS — globaux + variantes .help-scrollbar
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --scrollbar-thumb-color: color-mix(in oklch, var(--color-primary) 55%, transparent);
+  --scrollbar-thumb-hover-color: color-mix(in oklch, var(--color-primary) 80%, transparent);
+  scrollbar-color: var(--scrollbar-thumb-color) transparent;
+}
+
+.dark {
+  --scrollbar-thumb-color: color-mix(in oklch, var(--color-primary-700) 55%, transparent);
+  --scrollbar-thumb-hover-color: color-mix(in oklch, var(--color-primary-700) 80%, transparent);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-color);
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover-color);
+}
+
+/* Scrollbar ultra-fine pour les sidebars/TOC */
+.help-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb-color) transparent;
+}
+
+.help-scrollbar::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.help-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.help-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb-color);
+  border-radius: 999px;
+  transition: background 0.2s ease;
+}
+
+.help-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover-color);
+}
+
+.help-scrollbar-hidden {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.help-scrollbar-hidden::-webkit-scrollbar {
+  display: none;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * COMPOSANTS PARTAGÉS — tokens sémantiques uniquement
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+.page-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+.page-header__icon {
+  width: 46px;
+  height: 46px;
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  flex-shrink: 0;
+}
+
+.page-header__icon--primary {
+  background: color-mix(in oklch, var(--primary) 10%, transparent);
+  color: var(--primary);
+}
+
+.page-header__icon--success {
+  background: color-mix(in oklch, var(--success) 10%, transparent);
+  color: var(--success);
+}
+
+.page-header__icon--accent {
+  background: color-mix(in oklch, var(--accent) 10%, transparent);
+  color: var(--accent-foreground);
+}
+
+.page-header__title {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--foreground);
+}
+
+.page-header__sub {
+  font-size: 13px;
+  color: var(--muted-foreground);
+  margin-top: 2px;
+}
+
+.page-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: 10px 18px;
+  color: var(--muted-foreground);
+  box-shadow: var(--shadow-sm);
+}
+
+.page-search input {
+  flex: 1;
+  border: none;
+  outline: none;
+  font-size: 14px;
+  background: transparent;
+  color: var(--foreground);
+  font-family: inherit;
+}
+
+.section-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--foreground);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-title__badge {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 10px;
+  padding: 2px 8px;
+}
+
+.page-coming-soon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  background: var(--card);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  font-size: 13px;
+  color: var(--muted-foreground);
+  font-style: italic;
+}
+
+.page-coming-soon span {
+  font-size: 20px;
+}
+
+/* Visibilité responsive du compositeur d'accueil */
+.home-composer-desktop {
+  display: block;
+}
+
+.mobile-composer-global {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .home-composer-desktop {
+    display: none;
+  }
+
+  .mobile-composer-global {
+    display: block;
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * UTILITAIRES TAILWIND CUSTOM
+ * ═══════════════════════════════════════════════════════════════════════════ */
+@layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .animate-float {
+    animation: float 12s ease-in-out infinite;
+  }
+
+  .animate-float-delayed {
+    animation: float-delayed 14s ease-in-out infinite;
+  }
+
+  .animate-fade-in {
+    animation: fade-in 0.3s ease-out;
+  }
+
+  .fade-in {
+    animation: fadeIn 0.4s ease both;
+  }
+
+  .shake-animation {
+    animation: shake 0.4s ease-in-out 0s 2;
+  }
+
+  .medication-carousel-track {
+    transition: transform 0.6s cubic-bezier(0.33, 1, 0.68, 1);
+    will-change: transform;
+  }
+
+  .message-flash-highlight {
+    animation: flash-highlight 1.2s ease-out forwards;
+    border-radius: 5px;
+    box-shadow: 0 0 0 0.2px color-mix(in oklch, var(--primary) 30%, transparent);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * KEYFRAMES & ANIMATIONS (depuis AfriConnect)
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+@keyframes shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0) translateX(0);
+  }
+
+  50% {
+    transform: translateY(-20px) translateX(10px);
+  }
+}
+
+@keyframes float-delayed {
+  0%,
+  100% {
+    transform: translateY(0) translateX(0);
+  }
+
+  50% {
+    transform: translateY(30px) translateX(-15px);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+
+  10%,
+  30%,
+  50%,
+  70%,
+  90% {
+    transform: translateX(-2px);
+  }
+
+  20%,
+  40%,
+  60%,
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+@keyframes flash-highlight {
+  0% {
+    background-color: color-mix(in oklch, var(--primary) 25%, transparent);
+  }
+
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes marquee {
+  0% {
+    transform: translateX(0);
+  }
+
+  100% {
+    transform: translateX(-33.333%);
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * UTILITAIRES DIVERS (hors layer pour hériter la spécificité de base)
+ * ═══════════════════════════════════════════════════════════════════════════ */
+
+.marker {
+  color: var(--muted-foreground);
+  opacity: 0.5;
+}
+
+[contenteditable='true'] a {
+  color: var(--primary);
+  text-decoration: underline;
+  pointer-events: none;
+}
+
+@keyframes marquee-orgs {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.marquee-track-orgs {
+  animation: marquee-orgs 40s linear infinite;
+  will-change: transform;
+}
+.marquee-track-orgs:hover {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .marquee-track-orgs {
+    animation: none;
   }
 }

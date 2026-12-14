@@ -1,55 +1,75 @@
 /**
- * Rôle : Règles d'application de `import_rows` : autorisation, mapping DTO ↔ Row, appel du dépôt, publication d'audit. Les transitions de statut passent OBLIGATOIREMENT par les cas d'usage de treasury/use-cases/. Ne fait aucun SQL — toute requête est déléguée au dépôt.
+ * Rôle : couche applicative de consultation des lignes d'import.
  *
- * Dépend de :
- *   - apps/api/src/features/treasury/import-rows/import-rows.repository.ts
- *   - apps/api/src/features/treasury/import-rows/import-rows.dto.ts
- *   - apps/api/src/common/interceptors/audit.interceptor.ts
+ * La ressource est en lecture seule via cette API; les transitions sont
+ * gérées atomiquement par `ImportBatchesRepository.applyStatement`. Le
+ * service transmet au repository le contexte Treasury établi par les guards,
+ * traduit une ligne absente en 404 et expose les contrats DTO partagés.
  *
- * Ressources DB touchées : import_rows
- *
- * À implémenter :
- *   - findById(ctx: TenantContext, id: string): Promise<ImportRowsRow | null>
- *   - list(ctx: TenantContext, query: ListImportRowsQuery): Promise<ImportRowsRow[]>
- *   - create(ctx: TenantContext, dto: CreateImportRowsDto): Promise<ImportRowsRow>
- *   - update(ctx: TenantContext, id: string, dto: UpdateImportRowsDto): Promise<ImportRowsRow>
- *   - delete(ctx: TenantContext, id: string): Promise<void>
- *
- * À respecter :
- *   - Vérifier la permission AVANT toute opération (PermissionsGuard).
- *   - Toute écriture doit produire une ligne audit_events.
- *   - Ne jamais écrire le statut directement : utiliser un cas d'usage dédié.
- *   - Injecter le repository via constructor(private readonly repo: ...).
- *   - Erreurs métier : throw new ConflictException() / NotFoundException() / BadRequestException().
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Dépendances : `ImportRowsRepository`, `TreasuryContext` et les contrats de
+ * `import-rows.dto.ts`.
+ * Ressources DB touchées indirectement : `import_rows`, `import_batches`.
+ * Permissions appliquées par le contrôleur : `accounting.read`.
+ * Migration fondatrice : `0017_treasury_ledger`.
  */
 import { Injectable, NotFoundException } from '@nestjs/common';
 
-import { ImportRowsRepository, ImportRowsRow } from './import-rows.repository';
-import type { TenantContext } from '../../../database/tenant-context';
+import type { TreasuryContext } from '../treasury.types';
+import type {
+  ImportRowId,
+  ImportRowResponseDto,
+  ImportRowsListResultDto,
+  ListImportRowsQuery,
+} from './import-rows.dto';
+import { ImportRowsRepository } from './import-rows.repository';
 
 /**
- * Service métier de `import_rows`.
- * Vérifie les permissions, mappe les DTO, appelle le dépôt.
+ * Couche applicative de lecture des propositions d'import.
+ *
+ * Les retours publics sont exprimés avec les DTO partagés et non déduits des
+ * signatures du repository.
  */
 @Injectable()
 export class ImportRowsService {
+  /**
+   * Construit le service de lecture des lignes d'import.
+   *
+   * @param repo Repository en lecture tenant-aware des propositions de lot.
+   */
   constructor(private readonly repo: ImportRowsRepository) {}
 
   /**
-   * Retourne une ligne par ID, ou lance NotFoundException.
+   * Retourne une proposition de ligne dans l'organisation active.
+   *
+   * @param ctx Contexte Treasury validé.
+   * @param id Identifiant bigint positif validé, transmis en chaîne décimale.
+   * @returns Le DTO de la ligne normalisée et son éventuelle erreur.
+   * @throws NotFoundException si la ligne est absente ou hors organisation.
    */
-  async findById(ctx: TenantContext, id: string): Promise<ImportRowsRow> {
+  async findById(
+    ctx: TreasuryContext,
+    id: ImportRowId,
+  ): Promise<ImportRowResponseDto> {
     const row = await this.repo.findById(ctx, id);
-    if (!row) throw new NotFoundException();
+    if (!row) throw new NotFoundException('Ligne d’import introuvable.');
     return row;
   }
 
-  /** Liste paginée. */
-  list(ctx: TenantContext, limit?: number) {
-    return this.repo.list(ctx, limit);
+  /**
+   * Liste les lignes d'un lot en pagination keyset croissante.
+   *
+   * Le résultat conserve la forme `rows` attendue par le contrôleur qui
+   * l'expose sous `items`; le lot et le curseur restent typés depuis le DTO.
+   *
+   * @param ctx Contexte Treasury validé.
+   * @param query UUID du lot, filtres et paramètres de pagination.
+   * @returns Les lignes typées de la page et le curseur suivant éventuel.
+   * @throws NotFoundException si le lot parent est absent du tenant courant.
+   */
+  list(
+    ctx: TreasuryContext,
+    query: ListImportRowsQuery,
+  ): Promise<ImportRowsListResultDto> {
+    return this.repo.list(ctx, query);
   }
-
-  // TODO: create/update/delete si exposés
 }

@@ -13,11 +13,12 @@
  *   - `apps/api/src/features/auth/mfa-recovery-codes/mfa-recovery-codes.service.ts`
  *   - `apps/api/src/auth/mfa-totp.service.ts`
  *   - `apps/api/src/database/tenant-context.ts`
+ *   - `apps/api/src/common/secrets/secret-vault.service.ts`
  *
  * Ressources DB touchées : `mfa_factors`, `mfa_recovery_codes` (via les
  * services/repositories).
  *
- * À implémenter :
+ * Opérations exposées :
  *   - `listForUser(ctx, userId, query)` → `MfaFactorResponseDto[]`
  *   - `enrollTotp(ctx, userId, dto)` → `EnrollTotpResponseDto` (one-shot)
  *   - `confirmTotp(ctx, userId, factorId, dto)` → `MfaFactorResponseDto`
@@ -33,10 +34,9 @@
  *   - **Codes de secours** : 10 codes générés à l'enrôlement, jamais
  *     ré-affichés (l'utilisateur doit les sauvegarder). `regenerate`
  *     les remplace.
- *   - **Révocation TOTP** → supprime aussi les codes de secours restants
- *     (même transaction logique — mais implémenté séquentiellement ici ;
- *     l'atomicité inter-tables est assurée par l'absence de concurrence
- *     sur un même utilisateur).
+ *   - **Révocation TOTP** → supprime le secret Vault dans la même
+ *     transaction PostgreSQL que la révocation, puis supprime les codes
+ *     de secours restants.
  *   - **Erreurs** : `BadRequestException` (challenge invalide),
  *     `ConflictException` (déjà enrôlé), `NotFoundException` (facteur
  *     introuvable).
@@ -67,7 +67,12 @@ import {
   MfaFactorsRepository,
   type MfaFactorRow,
 } from './mfa-factors.repository';
-import { SecretEncryptionService } from '../../../common/crypto/secret-encryption.service';
+import { SecretVaultService } from '../../../common/secrets/secret-vault.service.js';
+import { UsersRepository } from '../users/users.repository';
+import { AuthEmailService } from '../auth-email.service';
+
+const VAULT_REFERENCE_PATTERN =
+  /^vault:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class MfaFactorsService {
@@ -77,7 +82,9 @@ export class MfaFactorsService {
     private readonly repo: MfaFactorsRepository,
     private readonly totp: MfaTotpService,
     private readonly recoveryCodes: MfaRecoveryCodesService,
-    private readonly encryption: SecretEncryptionService, // ← AJOUT
+    private readonly secretVault: SecretVaultService,
+    private readonly users: UsersRepository,
+    private readonly authEmail: AuthEmailService,
   ) {}
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -152,8 +159,7 @@ export class MfaFactorsService {
       });
     }
 
-    // 2. Révoque les TOTP orphelins (non confirmés) pour libérer la
-    //    contrainte `mfa_factors_one_totp_key`.
+    // 2. Révoque les TOTP orphelins et retire leurs secrets Vault.
     const orphans = await this.repo.listForUser(ctx, userId, false);
     for (const orphan of orphans) {
       if (orphan.kind === 'totp' && orphan.confirmedAt === null) {
@@ -174,10 +180,12 @@ export class MfaFactorsService {
     // 4. Génère les codes de secours (retournés en clair une seule fois).
     const recoveryCodes = await this.recoveryCodes.generateForUser(ctx, userId);
 
-    // 5. Insère le facteur (non confirmé) — le secret est CHIFFRÉ
-    //    (AES-256-GCM) avant stockage dans `secret_reference`. La clé
-    //    est dérivée de `SESSION_SECRET` via HKDF-SHA256. Aucun secret
-    //    TOTP n'apparaît en clair dans `pg_dump`.
+    // 5. Insère la référence opaque; le secret reste dans Supabase Vault.
+    const secretReference = await this.secretVault.store(
+      secret,
+      'mfa-totp-factor',
+      'TOTP secret for an MFA factor',
+    );
 
     let row: MfaFactorRow;
     try {
@@ -185,9 +193,16 @@ export class MfaFactorsService {
         userId,
         kind: 'totp',
         label: dto.label ?? null,
-        secretReference: this.encryption.encrypt(secret),
+        secretReference,
       });
     } catch (err) {
+      try {
+        await this.secretVault.delete(secretReference);
+      } catch {
+        this.logger.error(
+          `Vault cleanup failed after MFA enrollment failure (user=${userId})`,
+        );
+      }
       if (
         typeof err === 'object' &&
         err !== null &&
@@ -252,8 +267,8 @@ export class MfaFactorsService {
 
     // 2. Recharge avec secret (findByIdForUser ne le sélectionne pas).
     const full = await this.repo.findConfirmedTotpForUser(ctx, userId);
-    const encrypted = full?.secretReference ?? null;
-    if (!encrypted) {
+    const secretReference = full?.secretReference ?? null;
+    if (!secretReference) {
       throw new BadRequestException({
         type: 'https://guc.cm/errors/auth-mfa-invalid',
         title: 'Facteur non initialisé',
@@ -262,9 +277,8 @@ export class MfaFactorsService {
         code: 'auth.mfa_invalid',
       });
     }
-    // Déchiffrement AVANT vérification — le secret est stocké chiffré.
-    // `decrypt()` gère le legacy (pré-migration) en retournant tel quel.
-    const secret = this.encryption.decrypt(encrypted);
+    // Résolution directe du secret depuis Vault.
+    const secret = await this.resolveStoredSecret(secretReference);
 
     // 3. Vérifie le code TOTP.
     if (!this.totp.verifyCode(secret, dto.code)) {
@@ -290,6 +304,10 @@ export class MfaFactorsService {
     }
 
     this.logger.log(`TOTP confirmé (user=${userId}, factor=${factorId})`);
+
+    await this.notifySecurityEvent(ctx, userId, 'mfa-enabled', {
+      method: 'TOTP',
+    });
 
     return this.toResponse(updated);
   }
@@ -337,7 +355,40 @@ export class MfaFactorsService {
       `Facteur révoqué (user=${userId}, factor=${id}, kind=${revoked.kind}, reason=${dto.reason ?? '∅'})`,
     );
 
+    await this.notifySecurityEvent(ctx, userId, 'mfa-disabled');
+
     return this.toResponse(revoked);
+  }
+
+  private async notifySecurityEvent(
+    ctx: TenantContext,
+    userId: string,
+    template: 'mfa-enabled' | 'mfa-disabled',
+    extraData: Record<string, string> = {},
+  ): Promise<void> {
+    const user = await this.users.findById(ctx, userId);
+    if (!user?.email || !user.emailVerifiedAt) return;
+
+    await this.authEmail.send({
+      template,
+      to: user.email,
+      locale: user.locale,
+      translationParams: {
+        firstName: user.fullName.trim().split(/\s+/)[0] ?? user.fullName,
+        ...extraData,
+      },
+      data: {
+        email: user.email,
+        occurredAt: new Date().toLocaleString(user.locale, {
+          timeZone: 'Africa/Douala',
+          dateStyle: 'long',
+          timeStyle: 'short',
+        }),
+        deviceName: this.authEmail.commonText('unknownDevice', user.locale),
+        ipAddress: this.authEmail.commonText('unknownValue', user.locale),
+        ...extraData,
+      },
+    });
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -367,15 +418,14 @@ export class MfaFactorsService {
     if (!factor || !factor.secretReference) {
       return { ok: false };
     }
-    // Déchiffrement — `secret_reference` est chiffré depuis Phase 3.
     let secret: string;
     try {
-      secret = this.encryption.decrypt(factor.secretReference);
+      secret = await this.resolveStoredSecret(factor.secretReference);
     } catch {
-      // Ciphertext altéré (tag GCM invalide) → log en `error`, retour
-      // `{ ok: false }` pour ne pas exposer l'état interne au client.
+      // Secret invalide ou Vault indisponible : journaliser sans exposer
+      // l'état interne au client.
       this.logger.error(
-        `verifyTotpForLogin(): déchiffrement échoué (user=${userId}, factor=${factor.id})`,
+        `verifyTotpForLogin(): secret resolution failed (user=${userId}, factor=${factor.id})`,
       );
       return { ok: false };
     }
@@ -386,6 +436,22 @@ export class MfaFactorsService {
     // Best-effort, ne bloque pas le login.
     await this.repo.touchLastUsed(ctx, userId, factor.id);
     return { ok: true, factorId: factor.id };
+  }
+
+  /**
+   * Résout uniquement une référence Vault. Toute ancienne valeur chiffrée
+   * ou brute est refusée : les secrets MFA sont stockés exclusivement dans
+   * Supabase Vault.
+   *
+   * @param reference Référence opaque `vault://<uuid>`.
+   * @returns Secret TOTP en mémoire uniquement.
+   * @throws Error si la valeur n'est pas une référence Vault valide.
+   */
+  private async resolveStoredSecret(reference: string): Promise<string> {
+    if (!VAULT_REFERENCE_PATTERN.test(reference)) {
+      throw new Error('Unsupported MFA secret reference format');
+    }
+    return this.secretVault.resolve(reference);
   }
 
   // ══════════════════════════════════════════════════════════════════════════

@@ -3,6 +3,13 @@
 Ce module est la source unique des textes : ``generate_comments.py`` en tire la migration
 0022 et ``annotate_migrations.py`` les commentaires insérés dans le code SQL.
 Les descriptions déjà portées par les migrations 0012 et suivantes sont conservées telles quelles.
+
+⚠️ Deux dictionnaires de colonnes :
+    - COLUMN_RULES_EXACT : description GÉNÉRIQUE par nom de colonne (fallback pour toutes
+      les tables). Doit rester neutre — une même colonne peut exister dans plusieurs tables
+      avec des sens différents (metadata, value, state, opened_at, category_id, etc.).
+    - COLUMN_RULES_SCOPED : description SPÉCIFIQUE par (table, colonne). Prioritaire sur
+      COLUMN_RULES_EXACT. Utilisé quand le sens d'une colonne dépend de sa table.
 """
 
 TABLES = {
@@ -68,6 +75,36 @@ TABLES = {
     "app_subscriptions": "Abonnement d'une installation à une offre. Un seul abonnement en cours par installation.",
     "integration_plans": "Offres tarifaires par provider d'intégration (free, standard, enterprise). Le prix du catalogue est MIN(price_amount) des plans actifs.",
     "integration_subscriptions": "Add-on : abonnement d'une organisation à un provider d'intégration. Une ligne active donne accès à toutes les capacités des connexions du provider, filtrées par le plan.",
+    # ── OAUTH ──────────────────────────────────────────────────────
+    "user_identity_providers": (
+        "Association multi-provider OAuth 2.0 — un utilisateur peut lier plusieurs "
+        "fournisseurs externes (Google, FaceBook, Apple)."
+    ),
+    # ── MARKETPLACE ────────────────────────────────────────────────
+    "product_types": (
+        "Référentiel global des types de produits (t-shirt, téléphone, légume...) "
+        "avec indices d'attributs par défaut pour le frontend."
+    ),
+    "product_categories": (
+        "Catégories de produits d'une organisation, hiérarchiques, avec image et "
+        "icône de couverture pour la marketplace."
+    ),
+    "product_attribute_definitions": (
+        "Définitions d'attributs par organisation (couleur, taille, matière, etc.) — "
+        "chaque organisation peut définir ses propres axes d'attributs."
+    ),
+    "catalog_item_images": (
+        "Galerie multi-images par article — position d'affichage, texte alternatif, "
+        "dimensions. Au plus une image primaire par article."
+    ),
+    "catalog_item_attribute_values": (
+        "Valeurs d'attributs par article — la forme JSONB dépend du type défini "
+        "dans product_attribute_definitions."
+    ),
+    "product_type_suggestions": (
+        "Historique des suggestions de type de produit fournies par l'assistant IA — "
+        "audit, feedback et base d'entraînement future."
+    ),
 }
 
 VIEWS = {
@@ -75,6 +112,10 @@ VIEWS = {
     "v_financial_account_balances": "Solde courant des comptes de trésorerie et nombre de mouvements à rapprocher.",
     "v_trial_balance": "Balance : total des débits, des crédits et solde par compte pour les écritures comptabilisées ou extournées.",
     "v_public_organizations": "Projection restreinte des organisations publiées sur la marketplace publique. Masque les colonnes sensibles (address, NIU, legal_name pour kind=individual).",
+    "v_public_catalog_items": (
+        "Projection publique des articles actifs des organisations publiées sur "
+        "la marketplace, avec images et attributs agrégés."
+    ),
 }
 
 FUNCTIONS = {
@@ -153,8 +194,17 @@ FUNCTIONS = {
     "app_subscription_guard": "L'offre appartient à l'application installée.",
     "app_user_id": "Identifiant de l'utilisateur du contexte applicatif (paramètre app.user_id).",
     "app_organization_ids": "Organisations accessibles dans le contexte applicatif (paramètre app.organization_ids), base de la sécurité par ligne.",
+    "organization_close_pending_invitations": "Révoque les invitations en attente à la clôture de l'organisation.",
+    "catalog_item_primary_image_sync": "Synchronise catalog_items.image_url avec l'URL de l'image is_primary=true de la galerie (NULL si aucune primaire).",
+    "sync_ensure_currency": "Auto-crée une devise désactivée (is_enabled = false) si absente. Utilisée exclusivement par SyncExchangeRatesUseCase. SECURITY DEFINER pour contourner le REVOKE de la migration 0011.",
 }
 
+# ════════════════════════════════════════════════════════════════════════════
+# COLONNES : DESCRIPTION GÉNÉRIQUE (par nom, toutes tables)
+# ════════════════════════════════════════════════════════════════════════════
+# Les descriptions ici doivent rester NEUTRES. Si le sens dépend de la table
+# (metadata, value, state, opened_at, category_id, parent_id, contact_email,
+# is_featured, slug, accepted_at, value_type), utiliser COLUMN_RULES_SCOPED.
 COLUMN_RULES_EXACT = {
     "id": "Identifiant unique de la ligne.",
     "organization_id": "Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.",
@@ -174,7 +224,6 @@ COLUMN_RULES_EXACT = {
     "amount": "Montant en devise de la ligne, NUMERIC(18,2).",
     "country_code": "Code pays ISO 3166-1 alpha-2.",
     "payload": "Contenu minimisé de l'événement, de taille bornée.",
-    "metadata": "Métadonnées minimisées, sans secret ni donnée sensible inutile.",
     "details": "Détails structurés minimisés.",
     "reason": "Motif.",
     "kind": "Catégorie de l'objet.",
@@ -204,7 +253,7 @@ COLUMN_RULES_EXACT = {
     "embedded_url": "Adresse HTTPS de l'interface intégrée de l'application.",
     "website_url": "Adresse du site officiel.",
     "base_url": "Adresse HTTPS de base de l'API distante.",
-    "secret_reference": "Nom du secret dans le gestionnaire de secrets. Jamais la valeur.",
+    "secret_reference": "Opaque Supabase Vault reference in the form vault://<uuid>; never store plaintext credentials.",
     "timeout_ms": "Délai maximal d'un appel, en millisecondes.",
     "max_retries": "Nombre maximal de nouvelles tentatives.",
     "breaker_threshold": "Nombre d'échecs consécutifs qui ouvre le disjoncteur.",
@@ -252,6 +301,7 @@ COLUMN_RULES_EXACT = {
     "is_internal": "Vrai pour une note visible du personnel seulement.",
     "is_rtl": "Vrai si la langue s'écrit de droite à gauche.",
     "is_primary": "Vrai pour l'identifiant ou la connexion principale dans son contexte.",
+    "is_primary": "Vrai pour l'identifiant ou la connexion principale dans son contexte.",
     "is_sensitive": "Vrai si la portée donne accès à des données sensibles et exige un consentement renforcé.",
     "is_system": "Vrai pour un rôle fourni par GUC.",
     "is_cemac": "Vrai si le pays appartient à la CEMAC.",
@@ -291,7 +341,6 @@ COLUMN_RULES_EXACT = {
     "ledger_account_id": "Compte du plan comptable.",
     "plan_id": "Plan comptable.",
     "account_plan_id": "Plan comptable de l'organisation. Doit être validé pour comptabiliser.",
-    "parent_id": "Compte parent dans la hiérarchie du plan.",
     "class": "Classe du compte, premier chiffre du numéro.",
     "number": "Numéro du compte, composé de chiffres.",
     "debit": "Montant au débit, nul si la ligne est au crédit.",
@@ -370,13 +419,11 @@ COLUMN_RULES_EXACT = {
     "shortcode": "Code court USSD composé par l'abonné.",
     "operator_session_id": "Identifiant de session chez l'opérateur.",
     "msisdn_hash": "Empreinte du numéro de l'abonné. Le numéro n'est pas conservé.",
-    "state": "État courant du dialogue USSD.",
     "context": "Contexte du dialogue, de taille bornée.",
     "last_activity_at": "Dernière activité de la session.",
     "closed_at": "Date de fermeture.",
     "locale": "Langue (code ISO 639).",
     "share_token_hash": "Empreinte du jeton d'un lien de partage. Secret.",
-    "opened_at": "Date de première ouverture par le destinataire.",
     "provider_message_id": "Identifiant du message chez le fournisseur d'envoi.",
     "sent_at": "Date d'envoi.",
     "due_at": "Échéance de traitement.",
@@ -425,11 +472,9 @@ COLUMN_RULES_EXACT = {
     "owner_id": "Identifiant de la ressource qui porte la valeur.",
     "namespace": "Espace de noms du champ, propre à son éditeur.",
     "key": "Clé du champ dans son espace de noms.",
-    "value_type": "Type de la valeur.",
     "validations": "Règles de validation propres au type, structurées.",
     "access": "Niveau d'accès : privé, application propriétaire, lecture ou écriture par l'organisation.",
     "definition_id": "Définition du champ.",
-    "value": "Valeur au format JSON, conforme au type de la définition.",
     "billing_interval": "Périodicité de la facturation.",
     "trial_days": "Jours d'essai gratuit.",
     "current_period_end": "Fin de la période en cours.",
@@ -477,34 +522,160 @@ COLUMN_RULES_EXACT = {
     "last_value": "Dernier numéro attribué.",
     "sequence_key": "Nom de la séquence.",
     "short_summary": "Accroche d'une ligne (max 140 caractères) pour la carte du catalogue.",
-    "logo_url": "URL HTTPS du logo affiché dans la boutique d'add-ons.",
+    "logo_url": "URL HTTPS du logo.",
+    "avatar_url": "URL HTTPS de l'avatar (profil utilisateur, en-tête, cartes de membre).",
+    "image_url": "URL HTTPS de l'image du produit/service (fiche catalogue et marketplace).",
     "cover_url": "URL HTTPS de l'image de couverture (optionnel).",
-    "contact_email": "Contact vendor (propriétaire du provider), remplace l'ancien `connection.owner_contact`.",
     "contact_url": "URL du support vendor (page d'aide ou contact).",
     "is_public": "Vrai si le provider est visible dans le catalogue public d'add-ons.",
-    "is_featured": "Vrai si le provider est mis en avant dans la boutique.",
     "sort_order": "Ordre d'affichage au sein d'une liste (petites valeurs d'abord).",
     "included_capabilities": "Codes de capacités inclus dans ce plan tarifaire.",
     "route_scope": "Portée de la route : plateforme (défaut), organisation ou pays.",
     "subscribed_at": "Date de souscription à l'add-on (peut précéder l'activation).",
     "price_amount": "Prix du plan, NUMERIC(18,2), dans la devise `price_currency`.",
     "price_currency": "Devise du prix du plan (code ISO 4217).",
-    "slug": "Identifiant URL-safe unique pour la marketplace et les sous-domaines.",
     "short_description": "Accroche marketing (max 200 caractères).",
     "long_description": "Description longue (markdown) affichée sur la page marketplace.",
     "login_hero_text": "Texte d'accroche des pages de connexion (max 300 caractères).",
     "login_background_url": "URL HTTPS de l'image de fond des pages de connexion.",
     "theme": "Thème JSONB : { primaryColor, secondaryColor, accentColor, fontFamily, borderRadius }.",
     "is_marketplace_public": "Vrai si l'organisation est visible dans la marketplace. Requiert un slug.",
-    "is_featured": "Vrai si l'élément est mis en avant dans la marketplace.",
     "marketplace_published_at": "Date de première publication dans la marketplace.",
-    "website_url": "Site officiel de l'organisation.",
-    "contact_email": "Email de contact public.",
     "contact_phone": "Téléphone de contact public (E.164).",
     "signup_source": "Origine du rattachement du compte à ce tiers.",
     "invited_by": "Utilisateur qui a invité ce tiers (traçabilité).",
     "signup_at": "Date à laquelle le compte a été rattaché à ce tiers.",
     "invitation_kind": "Nature de l'invitation : staff, customer ou supplier.",
+    "alt_text": "Texte alternatif de l'image (accessibilité, SEO).",
+    "width": "Largeur de l'image en pixels (optionnel).",
+    "height": "Hauteur de l'image en pixels (optionnel).",
+    "icon_name": "Nom de l'icône (référence à une bibliothèque d'icônes côté frontend).",
+    "scope": "Portée métier du type de produit (mode, électronique, alimentaire, cosmétique, service, digital, autre).",
+    "url": "URL HTTPS de la ressource (image, document, etc.).",
+    "product_type_code": "Code du type de produit (référentiel global product_types). Oriente le frontend et l'assistant IA.",
+    "tags": "Étiquettes libres pour la recherche marketplace (index GIN).",
+    "view_count": "Compteur de vues de la page marketplace de l'article (analytics).",
+    "stock_quantity": "Quantité en stock (optionnel — NULL si le suivi de stock n'est pas activé pour cet article).",
+    "sku_normalized": "SKU normalisé (majuscules, espaces retirés) — généré automatiquement pour l'unicité insensible à la casse.",
+    "possible_values": "Valeurs possibles pour les types select et multiselect.",
+    "input_text": "Description saisie par l'utilisateur pour demander une suggestion IA.",
+    "input_images": "URLs HTTPS des images fournies à l'IA pour aider à la classification.",
+    "suggested_type_code": "Code du type de produit suggéré par l'IA.",
+    "suggested_attributes": "Attributs extraits ou suggérés par l'IA (couleur, taille, matière, etc.).",
+    "confidence": "Score de confiance de l'IA (0 = incertain, 1 = certain).",
+    "accepted": "Vrai si l'utilisateur a accepté la suggestion, faux s'il l'a explicitement refusée, NULL si en attente de décision.",
+    # ── OAuth multi-provider ────────────────────────────────────────
+    "provider": "Nom du provider OAuth (google, facebook, apple).",
+    "subject": "Identifiant immuable du compte chez le provider OAuth (champ sub).",
+    "linked_at": "Date et heure de liaison du compte externe.",
+    "display_name": "Nom affiché retourné par le provider OAuth.",
+    # ── Génériques neutres (ne PAS personnaliser ici — voir COLUMN_RULES_SCOPED) ──
+    "accepted_at": "Date et heure d'acceptation.",
+    "value": "Valeur brute, sans transformation.",
+    "value_type": "Type de valeur.",
+    "metadata": "Métadonnées minimisées, sans secret ni donnée sensible inutile.",
+    "parent_id": "Référence vers l'élément parent.",
+    "category_id": "Référence vers la catégorie.",
+    "state": "État courant.",
+    "opened_at": "Date d'ouverture.",
+    "is_featured": "Vrai si l'élément est mis en avant.",
+    "contact_email": "Email de contact.",
+    "slug": "Identifiant URL-safe unique.",
+}
+
+# ════════════════════════════════════════════════════════════════════════════
+# COLONNES : DESCRIPTION SPÉCIFIQUE (par (table, colonne))
+# ════════════════════════════════════════════════════════════════════════════
+# Prioritaire sur COLUMN_RULES_EXACT. Utilisé quand le sens d'une colonne
+# dépend de sa table (sinon une description d'une table "pollue" les autres).
+COLUMN_RULES_SCOPED = {
+    # ── accepted_at ─────────────────────────────────────────────────────────
+    (
+        "product_type_suggestions",
+        "accepted_at",
+    ): "Date d'acceptation ou de refus de la suggestion.",
+    ("user_consents", "accepted_at"): "Date et heure d'acceptation du document.",
+    ("invitations", "accepted_at"): "Date et heure d'acceptation de l'invitation.",
+    # ── value (JSON ou scalaire selon la table) ─────────────────────────────
+    ("catalog_item_attribute_values", "value"): (
+        "Valeur de l'attribut — forme JSONB dépendant du type défini dans "
+        "product_attribute_definitions (string, number, boolean, array)."
+    ),
+    ("metafield_values", "value"): (
+        "Valeur du métachamp, conforme au type déclaré dans metafield_definitions."
+    ),
+    ("organization_identifiers", "value"): (
+        "Valeur de l'identifiant officiel (normalisée en majuscules)."
+    ),
+    # ── parent_id (hiérarchies différentes) ─────────────────────────────────
+    (
+        "ledger_accounts",
+        "parent_id",
+    ): "Compte parent dans la hiérarchie du plan comptable.",
+    (
+        "product_categories",
+        "parent_id",
+    ): "Catégorie parente dans la hiérarchie du catalogue.",
+    # ── category_id (catalogue vs comptabilité) ─────────────────────────────
+    ("catalog_items", "category_id"): (
+        "Catégorie hiérarchique de l'article dans le catalogue de l'organisation."
+    ),
+    ("accounting_entries", "category_id"): (
+        "Catégorie comptable de l'écriture (recette ou dépense) — table accounting_categories."
+    ),
+    ("accounting_category_accounts", "category_id"): (
+        "Catégorie de recette ou de dépense rattachée au compte comptable."
+    ),
+    # ── state (USSD vs disjoncteur) ─────────────────────────────────────────
+    ("ussd_sessions", "state"): "État courant du dialogue USSD.",
+    ("integration_health", "state"): "État du disjoncteur (closed, open, half_open).",
+    # ── opened_at (email vs disjoncteur) ────────────────────────────────────
+    (
+        "invoice_deliveries",
+        "opened_at",
+    ): "Date de première ouverture par le destinataire.",
+    ("integration_health", "opened_at"): "Date d'ouverture du disjoncteur.",
+    # ── value_type (métachamp vs attribut produit) ──────────────────────────
+    ("metafield_definitions", "value_type"): (
+        "Type de valeur du métachamp : single_line_text, number_integer, "
+        "number_decimal, boolean, date, url ou json."
+    ),
+    ("product_attribute_definitions", "value_type"): (
+        "Type de valeur : texte, nombre, couleur (hex #RRGGBB), sélection unique, "
+        "sélection multiple ou booléen."
+    ),
+    # ── metadata (JSON libre vs audit minimisé) ─────────────────────────────
+    ("catalog_items", "metadata"): (
+        "Métadonnées libres JSON de l'article (max 8 Ko), pour les attributs "
+        "spécifiques à l'activité non couverts par les définitions structurées."
+    ),
+    # ── is_featured (3 contextes : provider / org / article) ────────────────
+    ("integration_providers", "is_featured"): (
+        "Vrai si le provider est mis en avant dans la boutique d'add-ons."
+    ),
+    ("organizations", "is_featured"): (
+        "Vrai si l'organisation est mise en avant dans la marketplace."
+    ),
+    ("catalog_items", "is_featured"): (
+        "Vrai si l'article est mis en avant dans la marketplace de l'organisation."
+    ),
+    # ── contact_email (vendor vs org) ───────────────────────────────────────
+    ("integration_providers", "contact_email"): (
+        "Contact vendor (propriétaire du provider), remplace l'ancien "
+        "`connection.owner_contact`."
+    ),
+    ("organizations", "contact_email"): "Email de contact public de l'organisation.",
+    # ── slug (org vs article) ───────────────────────────────────────────────
+    ("organizations", "slug"): (
+        "Identifiant URL-safe unique pour la marketplace et les sous-domaines."
+    ),
+    ("catalog_items", "slug"): (
+        "Identifiant URL-safe unique par organisation, pour la page marketplace de l'article."
+    ),
+    (
+        "product_categories",
+        "image_url",
+    ): "URL HTTPS de l'image de couverture de la catégorie.",
 }
 
 

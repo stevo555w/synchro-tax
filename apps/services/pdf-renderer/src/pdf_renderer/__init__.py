@@ -1,2 +1,7 @@
+"""Console entry point for the PDF renderer service."""
+
+import uvicorn
+
+
 def main() -> None:
-    print("Hello from pdf-renderer!")
+    uvicorn.run("app.main:app", host="0.0.0.0", port=8004)

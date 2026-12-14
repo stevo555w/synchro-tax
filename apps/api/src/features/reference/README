@@ -1,0 +1,536 @@
+# Module `reference` — plan de réécriture
+
+Document vivant : cocher au fur et à mesure. Chaque case = un fichier à
+**réécrire** (stub → implémentation complète, pas de `throw new Error('Not implemented')`).
+
+**État actuel** : les **54 fichiers** existent physiquement (sauf `reference.permissions.ts`
+à **supprimer** — voir ci-dessous). Tous sont des **stubs** générés.
+
+---
+
+## ⚠️ Prérequis bloquants (à faire AVANT la vague 0)
+
+- [ ] **Supprimer `reference.permissions.ts`** — la seed `001_reference_data.sql`
+      ne définit aucun code `reference.*`. Ce module est **read-only** et
+      **global** (pas d'`organization_id`), donc aucune permission fine n'est
+      justifiée. Les endpoints sont `@Public()` ou SessionGuard-only.
+
+  ```bash
+  rm apps/api/src/features/reference/reference.permissions.ts
+  ```
+
+- [ ] **Vérifier que la seed `001_reference_data.sql`** contient bien :
+      - 6 pays CEMAC (`countries`)
+      - 1 devise active `XAF` (`currencies`)
+      - 5 locales (`locales`)
+      - 6 schémas d'identifiants (`identifier_schemes`)
+      - 6 administrations fiscales (`tax_authorities`)
+      - 0 centres fiscaux (`tax_centres` — vide par décision D-007)
+      - 1 taux de change fixe EUR → XAF (`exchange_rates`)
+
+  Aucune action de code si la seed est complète. Sinon, corriger la seed
+  **avant** de générer les services (les tests d'intégration en dépendent).
+
+---
+
+## Dépendances cross-feature
+
+**AUCUNE.** Ce module est à la **racine** du graphe de dépendances.
+Tous les autres features (`organizations`, `accounting`, `invoicing`, etc.)
+dépendent de `reference`, jamais l'inverse.
+
+| Dépendance | Path | Statut |
+|---|---|---|
+| `DatabaseModule` | `database/database.module.ts` | ✅ `@Global()` — fournit `Pool` + `TenantContextRunner` |
+| `CommonModule` | `common/common.module.ts` | ✅ `@Global()` — filtre, guards, i18n |
+| `ConfigService` | `config/configuration.ts` | ✅ `@Global()` via `ConfigModule.forRoot({ isGlobal: true })` |
+
+Aucune injection de `UsersRepository`, `BusinessPartiesRepository`, ni autre
+repo feature. Aucun use-case de ce module n'a besoin d'une organisation.
+
+**Ce qui est exporté** (pour les features consommatrices) :
+- `CountriesRepository`, `CurrenciesRepository`, `ExchangeRatesRepository`,
+  `IdentifierSchemesRepository`, `LocalesRepository`,
+  `TaxAuthoritiesRepository`, `TaxCentresRepository`
+- `CurrenciesService`, `ExchangeRatesService`, `CountriesService`
+- `ConvertAmountUseCase` (utilisé partout : invoicing, accounting, payments)
+
+---
+
+## Ordre de génération (6 vagues)
+
+La règle : **une vague ne démarre que quand toutes les précédentes sont vertes**
+(`pnpm --filter api typecheck` + `pnpm --filter api test`).
+
+**Pas de Vague 0** — le fichier permissions est supprimé, aucune fondation
+particulière à préparer.
+
+---
+
+### Vague 1 — DTOs (Zod + OpenAPI)
+
+Aucun test unitaire (les DTOs sont testés via les specs de controllers).
+Aucune dépendance entre eux → ordre alphabétique.
+
+- [ ] `countries/countries.dto.ts`
+  - `ListCountriesQuerySchema` (filtres : `isCemac?`, `isOhada?`,
+    `isEnabled?`, `q?`, pagination)
+  - `CountryResponse` (code, nameFr, nameEn, phonePrefix, defaultCurrency,
+    defaultLocale, timezone, logoUrl, isCemac, isOhada, isEnabled)
+  - `ListCountriesResponseDto`
+
+- [ ] `currencies/currencies.dto.ts`
+  - `ListCurrenciesQuerySchema` (filtre `isEnabled?`)
+  - `CurrencyResponse` (code, name, minorUnit, isEnabled)
+
+- [ ] `locales/locales.dto.ts`
+  - `ListLocalesQuerySchema` (filtre `isEnabled?`, `isRtl?`)
+  - `LocaleResponse` (code, name, isRtl, isEnabled)
+
+- [ ] `tax-authorities/tax-authorities.dto.ts`
+  - `ListTaxAuthoritiesQuerySchema` (filtres : `countryCode?`, `kind?`)
+  - `TaxAuthorityResponse` (id, countryCode, code, name, kind, logoUrl,
+    websiteUrl)
+  - Réutilise `COUNTRIES_` pour les codes pays
+
+- [ ] `tax-centres/tax-centres.dto.ts`
+  - `ListTaxCentresQuerySchema` (filtres : `authorityId?`, `isActive?`)
+  - `TaxCentreResponse` (id, authorityId, code, name, category, city,
+    isActive)
+
+- [ ] `identifier-schemes/identifier-schemes.dto.ts`
+  - `ListIdentifierSchemesQuerySchema` (filtres : `countryCode?`, `kind?`,
+    `isEnabled?`)
+  - `IdentifierSchemeResponse` (code, countryCode, kind, label,
+    formatRegex, formatConfirmed, isEnabled)
+
+- [ ] `exchange-rates/exchange-rates.dto.ts`
+  - `ListExchangeRatesQuerySchema` (filtres : `baseCurrency?`,
+    `quoteCurrency?`, `rateDateFrom?`, `rateDateTo?`, pagination)
+  - `ExchangeRateResponse` (id, baseCurrency, quoteCurrency, rate,
+    rateDate, source, sourceReference, isFixed, recordedBy, recordedAt)
+  - `ConvertAmountSchema` (from, to, amount, date?) → `ConvertAmountDto`
+  - `ConvertAmountResponse` (amount, from, to, rate, rateDate, converted,
+    rateSource, isFixed)
+  - `SyncExchangeRatesSchema` (providers?, date?) → `SyncExchangeRatesDto`
+  - `SyncExchangeRatesResponse` (inserted, updated, skipped, errors[])
+
+- [ ] `reference.tags.ts` — **NEW**
+  - Constante `REFERENCE_TAGS` exportée pour `swagger.ts` (évite la
+    duplication entre le module et le builder)
+  - Contient les 7 tags : `reference/countries`, `reference/currencies`,
+    `reference/locales`, `reference/tax-authorities`,
+    `reference/tax-centres`, `reference/identifier-schemes`,
+    `reference/exchange-rates`
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+# → 0 erreur sur les 8 fichiers
+```
+
+---
+
+### Vague 2 — Repositories + specs
+
+Chaque repo + spec `.spec.ts` (mock `TenantContextRunner`, vérifie SQL construits
++ cas d'erreur). Toutes les tables sont **globales** (pas de
+`organization_id`) — aucune n'utilise `ctx.organizationIds`. En revanche,
+`ctx` reste passé pour `withTenantContext()` (la RLS s'applique par défaut
+sur `permissions`/`role_permissions` qui sont seedées — SELECT passe sans
+condition).
+
+- [ ] `countries/countries.repository.ts` + `.spec.ts`
+  - `findByCode(ctx, code)`, `list(ctx, query)`,
+    `listEnabled(ctx)`, `listCemac(ctx)`
+  - Tri : `code ASC`
+
+- [ ] `currencies/currencies.repository.ts` + `.spec.ts`
+  - `findByCode(ctx, code)`, `list(ctx, query)`, `listEnabled(ctx)`
+
+- [ ] `locales/locales.repository.ts` + `.spec.ts`
+  - `findByCode(ctx, code)`, `list(ctx, query)`
+
+- [ ] `tax-authorities/tax-authorities.repository.ts` + `.spec.ts`
+  - `findById(ctx, id)`, `findByCode(ctx, code)`,
+    `listByCountry(ctx, countryCode)`, `list(ctx, query)`
+
+- [ ] `tax-centres/tax-centres.repository.ts` + `.spec.ts`
+  - `findById(ctx, id)`, `listByAuthority(ctx, authorityId)`,
+    `list(ctx, query)`
+
+- [ ] `identifier-schemes/identifier-schemes.repository.ts` + `.spec.ts`
+  - `findByCode(ctx, code)`, `listByCountry(ctx, countryCode)`,
+    `list(ctx, query)`
+
+- [ ] `exchange-rates/exchange-rates.repository.ts` + `.spec.ts`
+  - `findByCurrencyPairAndDate(ctx, base, quote, date)` — utilisé par
+    `ConvertAmountUseCase`
+  - `list(ctx, query)` (paginé keyset `rate_date DESC, id DESC`)
+  - `insert(ctx, input)` — append-only, jamais d'UPDATE
+    (trigger `exchange_rates_append_only`)
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- reference
+# → tous verts
+```
+
+---
+
+### Vague 3 — Services + specs
+
+Chaque service + spec. Règles métier simples (mapping row → DTO, 404 si absent).
+**Aucun service n'a de méthode `create`/`update`/`delete`** — les données
+viennent de la seed, sauf `ExchangeRatesService.insert` qui est appelé
+uniquement par `SyncExchangeRatesUseCase` (jamais exposé en HTTP direct).
+
+- [ ] `countries/countries.service.ts` + `.spec.ts`
+  - `findByCode`, `list`, `listEnabled`, `listCemac`
+
+- [ ] `currencies/currencies.service.ts` + `.spec.ts`
+  - `findByCode`, `list`, `listEnabled`
+
+- [ ] `locales/locales.service.ts` + `.spec.ts`
+  - `findByCode`, `list`
+
+- [ ] `tax-authorities/tax-authorities.service.ts` + `.spec.ts`
+  - `findById`, `findByCode`, `listByCountry`, `list`
+
+- [ ] `tax-centres/tax-centres.service.ts` + `.spec.ts`
+  - `findById`, `listByAuthority`, `list`
+
+- [ ] `identifier-schemes/identifier-schemes.service.ts` + `.spec.ts`
+  - `findByCode`, `listByCountry`, `list`
+
+- [ ] `exchange-rates/exchange-rates.service.ts` + `.spec.ts`
+  - `list`, `findByPairAndDate`, `insert` (interne, appelé par
+    `SyncExchangeRatesUseCase` uniquement — **pas de méthode publique
+    HTTP**)
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- reference
+# → tous verts
+```
+
+---
+
+### Vague 4 — Use-cases + specs
+
+- [ ] `use-cases/convert-amount.use-case.ts` + `.spec.ts`
+  - **Utilisé partout** dans le projet (`invoicing`, `accounting`,
+    `payments`) pour convertir une devise étrangère vers la devise de
+    référence de l'organisation (`XAF`).
+  - Input : `{ amount: Decimal, from: CurrencyCode, to: CurrencyCode,
+    date?: ISO date }`
+  - Logique :
+    1. Si `from === to`, retourner `amount` tel quel (rate = 1,
+       rateSource = `null`)
+    2. Chercher le taux direct (`exchange_rates` WHERE base=from,
+       quote=to, rate_date <= date ORDER BY rate_date DESC LIMIT 1)
+    3. Si absent, chercher via EUR pivot (XAF ⇄ EUR, EUR ⇄ USD, etc.)
+    4. Si toujours absent, lever **404** `exchange_rates.not_found`
+       avec la date et les devises dans le message
+    5. Multiplier + arrondir selon `currencies.minor_unit` cible
+  - Retour : `{ amount, from, to, rate, rateDate, converted, rateSource,
+    isFixed }`
+  - **Testabilité** : la logique de conversion est extraite dans une
+    fonction pure `convertWithRate(amount, rate, minorUnit)` exportée
+    séparément du use-case.
+
+- [ ] `use-cases/sync-exchange-rates.use-case.ts` + `.spec.ts`
+  - **Worker/scheduled** — jamais exposé en HTTP direct (voir note
+    architecture ci-dessous).
+  - Input : `{ providers?: string[], date?: ISO date }`
+    - `providers='[]'` → tous les fournisseurs configurés
+    - `date` par défaut = aujourd'hui
+  - Logique :
+    1. Récupérer la liste des paires à synchroniser
+       (currencies actives × XAF)
+    2. Pour chaque paire, appeler l'adapter externe (via
+       `IntegrationAdapter` — **à créer** ou déjà présent dans
+       `apps/api/src/integrations/`)
+    3. INSERT un nouveau `exchange_rates` par paire retournée
+       (`source='provider'` ou `source='central_bank'`)
+    4. Compter `inserted` / `updated` (toujours 0 — append-only) /
+       `skipped` (déjà présent pour cette date) / `errors[]`
+  - **Note architecture** : si ce use-case doit être exposé via un
+    endpoint admin plateforme, il faut un **contrôleur séparé**
+    `PlatformReferenceController` (à créer dans Vague 5bis) avec
+    `@UseGuards(PlatformRoleGuard)` — **pas** dans
+    `reference.module.ts` (ce module reste read-only public).
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- use-cases
+# → tous verts
+```
+
+---
+
+### Vague 5 — Controllers + specs
+
+Chaque controller + spec. **Aucun `@UseGuards` local** — SessionGuard
+global s'applique, OrganizationGuard et PermissionsGuard sont no-op
+(pas de `:organizationId`, pas de `@RequirePermission`).
+
+Deux contrôleurs sont marqués `@Public()` (locales, countries, currencies
+partiels) pour être accessibles aux pages de login/onboarding AVANT
+session.
+
+Ordre des routes par contrôleur : **statique avant dynamique** (NestJS
+prioritise les routes statiques, mais on garde l'ordre pour la lisibilité).
+
+- [ ] `countries/countries.controller.ts` + `.spec.ts`
+  - `GET  /reference/countries` — liste paginée
+  - `GET  /reference/countries/:code` — détail par code
+  - `GET  /reference/countries/enabled` — variante filtrée `isEnabled=true`
+    (placée **avant** `:code` dans le fichier)
+  - `GET  /reference/countries/cemac` — variante filtrée `isCemac=true`
+  - **`@Public()` sur `GET /enabled` uniquement** (utilisé par le
+    formulaire de register avant session)
+
+- [ ] `currencies/currencies.controller.ts` + `.spec.ts`
+  - `GET  /reference/currencies` — liste paginée
+  - `GET  /reference/currencies/:code` — détail
+  - `GET  /reference/currencies/enabled` — variante filtrée
+  - **`@Public()` sur `GET /enabled` uniquement**
+
+- [ ] `locales/locales.controller.ts` + `.spec.ts`
+  - `GET  /reference/locales` — liste
+  - `GET  /reference/locales/:code` — détail
+  - **`@Public()` sur toutes les routes** (les pages de login doivent
+    lister les langues disponibles)
+
+- [ ] `tax-authorities/tax-authorities.controller.ts` + `.spec.ts`
+  - `GET  /reference/tax-authorities` — liste paginée (filtre
+    `countryCode?`)
+  - `GET  /reference/tax-authorities/:id` — détail
+  - **SessionGuard-only** (pas de `@Public()` — utilisé uniquement
+    post-login pour le rattachement fiscal)
+
+- [ ] `tax-centres/tax-centres.controller.ts` + `.spec.ts`
+  - `GET  /reference/tax-centres` — liste paginée (filtre
+    `authorityId?`)
+  - `GET  /reference/tax-centres/:id` — détail
+  - **SessionGuard-only**
+
+- [ ] `identifier-schemes/identifier-schemes.controller.ts` + `.spec.ts`
+  - `GET  /reference/identifier-schemes` — liste (filtre
+    `countryCode?`)
+  - `GET  /reference/identifier-schemes/:code` — détail
+  - **SessionGuard-only**
+
+- [ ] `exchange-rates/exchange-rates.controller.ts` + `.spec.ts`
+  - `GET  /reference/exchange-rates` — liste paginée
+  - `GET  /reference/exchange-rates/rate` — taux spécifique
+    (`?base=XAF&quote=EUR&date=2026-01-15`) → 404 si absent
+  - `POST /reference/exchange-rates/convert` — conversion d'un montant
+    via `ConvertAmountUseCase` (consommateur : frontend, autres features
+    via HTTP)
+  - **SessionGuard-only** — pas de `@Public()` (les taux ne sont pas
+    nécessaires avant login)
+  - **Pas d'endpoint `sync`** ici — voir Vague 5bis (contrôleur admin
+    plateforme séparé, si nécessaire)
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- controller
+# → tous verts
+```
+
+---
+
+### Vague 5bis — Contrôleur admin (optionnel, si sync HTTP nécessaire)
+
+- [ ] `platform-reference.controller.ts` — **NEW** (uniquement si
+      `sync-exchange-rates` doit être exposé en HTTP)
+  - `POST /platform/reference/exchange-rates/sync` —
+    `@UseGuards(PlatformRoleGuard)` + `@RequirePermission` documentaire
+    (skippé par `PermissionsGuard` — même pattern que
+    `PlatformUsersController`)
+  - Retourne `SyncExchangeRatesResponse`
+  - Si le sync est **uniquement worker** (cron/scheduled), **ne pas
+    créer** ce fichier — laisser le use-case appelable programmatiquement.
+
+**Décision recommandée** : **worker only** (pas de contrôleur HTTP). Le
+sync est déclenché par un cron (`apps/api/src/workers/sync-exchange-rates.cron.ts`
+à créer en Vague 7). Un admin plateforme n'a pas besoin de bouton
+« sync manuel » — si besoin urgent, il peut toujours ajouter une entrée
+manuelle en base.
+
+---
+
+### Vague 6 — Module d'agrégation
+
+- [ ] `reference.module.ts` — **régénéré complet**
+
+```typescript
+@Module({
+  imports: [
+    DatabaseModule,   // @Global déjà
+    CommonModule,     // @Global déjà
+  ],
+  controllers: [
+    CountriesController,
+    CurrenciesController,
+    LocalesController,
+    TaxAuthoritiesController,
+    TaxCentresController,
+    IdentifierSchemesController,
+    ExchangeRatesController,
+    // PlatformReferenceController,  ← seulement si Vague 5bis retenue
+  ],
+  providers: [
+    // Repositories (7)
+    CountriesRepository,
+    CurrenciesRepository,
+    LocalesRepository,
+    TaxAuthoritiesRepository,
+    TaxCentresRepository,
+    IdentifierSchemesRepository,
+    ExchangeRatesRepository,
+
+    // Services (7)
+    CountriesService,
+    CurrenciesService,
+    LocalesService,
+    TaxAuthoritiesService,
+    TaxCentresService,
+    IdentifierSchemesService,
+    ExchangeRatesService,
+
+    // Use-cases (2)
+    ConvertAmountUseCase,
+    SyncExchangeRatesUseCase,
+  ],
+  exports: [
+    // Consommés par d'autres features
+    CountriesRepository,
+    CurrenciesRepository,
+    ExchangeRatesRepository,
+    IdentifierSchemesRepository,
+    LocalesRepository,
+    TaxAuthoritiesRepository,
+    TaxCentresRepository,
+    CurrenciesService,
+    ExchangeRatesService,
+    CountriesService,
+    ConvertAmountUseCase,
+  ],
+})
+export class ReferenceModule {}
+```
+
+**Vérification** :
+```bash
+pnpm --filter api dev
+# → Nest application successfully started
+# → /docs : tous les endpoints /v1/reference/* visibles
+```
+
+---
+
+## Fichiers NEW (à créer)
+
+| # | Fichier | Vague |
+|---|---|---|
+| 1 | `reference.tags.ts` | 1 |
+| 2 | `platform-reference.controller.ts` + `.spec.ts` | 5bis (**optionnel**) |
+| 3 | `apps/api/src/workers/sync-exchange-rates.cron.ts` | 7 (hors périmètre) |
+
+## Fichiers DELETE (à supprimer)
+
+| # | Fichier | Raison |
+|---|---|---|
+| 1 | `reference.permissions.ts` | Module read-only, global, aucune permission fine justifiée ; la seed ne définit aucun code `reference.*` |
+
+## Fichiers UPDATE (existants — stub → implémentation)
+
+Tous les fichiers listés dans les Vagues 1 à 6.
+
+---
+
+## Vérifications globales après chaque vague
+
+```bash
+# 1. Typecheck
+pnpm --filter api typecheck
+
+# 2. Tests ciblés
+pnpm --filter api test -- reference
+
+# 3. Au bout de Vague 5
+pnpm --filter api test -- --coverage
+# → couverture référence ≥ 80%
+
+# 4. Au bout de Vague 6
+pnpm --filter api dev
+# → /docs : /v1/reference/* tous visibles
+```
+
+---
+
+## Règles invariantes (rappel)
+
+1. **Zod = source de vérité runtime**. Les classes OpenAPI ne servent
+   qu'à la doc.
+2. **Aucun stub dans le code livré**. Chaque case cochée = implémentation
+   complète + spec.
+3. **Aucune permission ad hoc**. `reference.permissions.ts` **supprimé** —
+   pas de `@RequirePermission` sur ce module.
+4. **Read-only API**. Pas de `POST`/`PATCH`/`DELETE` sauf `convert` (qui
+   est une pure lecture de taux) et `sync` (worker interne, pas HTTP).
+5. **Append-only sur `exchange_rates`** — trigger DB
+   `exchange_rates_append_only` refuse UPDATE et DELETE. Les corrections
+   se font par INSERT d'un nouveau taux à une `rate_date` différente.
+6. **Global — pas d'org-scope**. Aucun endpoint sous
+   `/organizations/:organizationId/...`. Aucun `ctx.organizationId`
+   utilisé.
+7. **`@Public()` justifié** — uniquement pour les données nécessaires aux
+   pages de login/onboarding (`locales`, `currencies/enabled`,
+   `countries/enabled`).
+8. **JSDoc exhaustive** — chaque méthode publique documentée avec `@param`,
+   `@returns`, `@throws` quand applicable. Pas de TODO placeholder.
+
+---
+
+## Note sur les dépendances aval
+
+Ce module est consommé par :
+
+| Feature | Consommateur | Import |
+|---|---|---|
+| `organizations` | `CreateOrganizationUseCase` (vérifie `baseCurrency` actif) | `CurrenciesService.findByCode` |
+| `accounting` | `RecordEntryUseCase`, `ValidateEntryUseCase` (conversion FX) | `ConvertAmountUseCase` |
+| `invoicing` | `IssueInvoiceUseCase` (conversion FX) | `ConvertAmountUseCase` |
+| `payments` | `CreatePaymentAttemptUseCase` (conversion FX) | `ConvertAmountUseCase` |
+| `tax` | Calculs fiscaux (devise de référence) | `ConvertAmountUseCase` |
+
+**Conséquence** : ce module doit être **réécrit EN PREMIER** — avant
+`organizations`, `accounting`, `invoicing`, `payments`, `tax`. Le
+graphe de dépendances est strictement linéaire.
+```
+
+---
+
+## Récap
+
+| Aspect | Décision |
+|---|---|
+| **`reference.permissions.ts`** | ❌ **Supprimer** — read-only, global, aucune permission dans la seed |
+| **Nombre de fichiers à réécrire** | 54 (7 DTOs + 14 repos + 14 services + 4 use-cases + 14 controllers + 1 module) |
+| **Fichiers NEW** | 1 obligatoire (`reference.tags.ts`) + 1 optionnel (`platform-reference.controller.ts` si sync HTTP) + 1 hors-périmètre (`workers/sync-exchange-rates.cron.ts` Vague 7) |
+| **Vagues** | 6 (pas de Vague 0 — permissions supprimées) |
+| **Dépendances cross-feature** | Aucune (module racine) |
+| **Ordre de réécriture** | Ce module **avant** organizations, accounting, invoicing, payments, tax |
+| **`@Public()` sur** | `GET /reference/locales` (tous), `GET /reference/countries/enabled`, `GET /reference/currencies/enabled` |
+| **`exchange_rates`** | Append-only — jamais d'UPDATE/DELETE (trigger DB) |
+| **Sync exchange rates** | Worker only recommandé (cron Vague 7), pas de contrôleur HTTP sauf demande explicite |
+
+**Prochaine action** : quand tu veux démarrer, on commence par Vague 1 — les 7 DTOs + `reference.tags.ts`. Dis-moi et j'enchaîne.

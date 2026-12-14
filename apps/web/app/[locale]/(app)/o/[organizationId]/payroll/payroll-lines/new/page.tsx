@@ -1,25 +1,32 @@
-/**
- * Rôle : Page de création de `payroll_lines`. Monte le formulaire.
- *
- * Dépend de :
- *   - apps/web/features/payroll/payroll-lines/payroll-lines-form.tsx
- *
- * Ressources DB touchées : payroll_lines
- *
- * À implémenter :
- *   - export default function PayrollLinesNewPage()
- *
- * À respecter :
- *   - Le formulaire valide côté client pour l'UX, mais le serveur reste l'autorité finale.
- *
- * Migrations d'origine : 0018_commerce_payroll
- */
-/** Page création — squelette à compléter avec le formulaire réel. */
-export default function NewPage() {
+import Link from 'next/link';
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+
+export default async function NewPayrollLinePage({
+  params,
+}: {
+  params: Promise<{ locale: string; organizationId: string }>;
+}) {
+  const { locale, organizationId } = await params;
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">Nouveau — new</h1>
-      <p className="text-muted-foreground text-sm">Formulaire à implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <PageHeader
+        eyebrow="Paie · Lignes"
+        title="Création indisponible"
+        description="Les lignes sont consultables, mais leur création n’est pas exposée par l’API."
+      />
+      <div className="max-w-2xl rounded-xl border p-5">
+        <p className="text-muted-foreground text-sm">
+          Aucun montant n’a été saisi ou calculé. Les lignes affichées proviennent uniquement des
+          résultats déjà enregistrés par le backend.
+        </p>
+        <Link
+          className="mt-4 inline-flex rounded-md border px-4 py-2 text-sm"
+          href={`/${locale}/o/${organizationId}/payroll/payroll-lines`}
+        >
+          Retour aux lignes
+        </Link>
+      </div>
+    </PageContainer>
   );
 }

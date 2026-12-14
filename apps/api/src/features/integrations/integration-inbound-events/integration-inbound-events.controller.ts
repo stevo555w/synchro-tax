@@ -1,32 +1,26 @@
 /**
- * Rôle : Contrôleur HTTP de `integration_inbound_events` sous /v1/organizations/:organizationId/integration-inbound-events. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
+ * Rôle : prototype non activé de lecture plateforme du journal `integration_inbound_events`.
  *
- * Dépend de :
- *   - apps/api/src/features/integrations/integration-inbound-events/integration-inbound-events.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
+ * Contrat futur : `GET` paginé sous
+ * `/v1/platform/integrations/providers/:providerId/connections/:connectionId/inbound-events`,
+ * avec filtre par connexion et détail par identifiant d’événement. Les payloads doivent être
+ * minimisés/masqués; aucun CRUD ni suppression n’est exposé. Un éventuel retraitement est une
+ * commande distincte, auditée, et ne modifie que le résultat autorisé par le trigger.
  *
- * Ressources DB touchées : integration_inbound_events
+ * Accès futur : `platform.manage_integrations`. Le journal n’a pas d’`organization_id`; ne pas
+ * le scoper par un ID tenant supposé.
  *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *
- * À respecter :
- *   - Permission lecture : organization.read · écriture : integrations.manage.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0015_integration_routing
+ * Le contrôleur n’est pas enregistré. Pagination, limites de payload, erreurs, DTO et tests :
+ * `apps/api/src/features/integrations/README.md`. Migration : 0015.
  */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
 import { IntegrationInboundEventsService } from './integration-inbound-events.service';
@@ -39,7 +33,7 @@ import { OrganizationGuard } from '../../../common/guards/organization.guard';
  * Permissions vérifiées côté serveur (jamais l'UI).
  */
 @ApiTags('integrations/integration-inbound-events')
-@Controller('v1/integrations/integration-inbound-events')
+@Controller('integrations/integration-inbound-events')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class IntegrationInboundEventsController {
   constructor(private readonly svc: IntegrationInboundEventsService) {}
@@ -54,7 +48,7 @@ export class IntegrationInboundEventsController {
   /** Détail par ID. */
   @Get(':id')
   @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
+  async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.svc.findById({} as never, id);
   }
 }

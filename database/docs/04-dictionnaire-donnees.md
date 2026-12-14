@@ -1,30 +1,38 @@
 # Dictionnaire de données GUC
 
-Document généré depuis le catalogue PostgreSQL migré (migrations 0001 à 0022) par `database/scripts/generate_docs.py`. Ne pas modifier à la main : corriger la migration ou son commentaire puis régénérer.
+Document généré depuis le catalogue PostgreSQL migré (migrations 0001 à 0041) par `database/scripts/generate_docs.py`. Ne pas modifier à la main : corriger la migration ou son commentaire puis régénérer.
 
-Périmètre : 111 tables, 10 vues. Sensibilité : Secret, Personnelle, Financière, Minimisée ou Technique (classement par nom de colonne, à relire avec le responsable des données, D-014).
+Périmètre : 119 tables, 11 vues, 82 fonctions, 59 types énumérés, 115 triggers, 964 contraintes, 174 index.
+
+Sensibilité : Secret, Personnelle, Financière, Minimisée ou Technique (classement par nom de colonne, à relire avec le responsable des données, D-014).
+
+Les fonctions dont le retour vaut `trigger` ne sont **pas appelables** depuis le backend : ce sont des garde-fous invoqués automatiquement par la base. Les autres fonctions sont utilisables par le backend (utilitaires, calculs, helpers). La colonne « Utilisée par » liste les triggers qui les invoquent.
 
 ## Sommaire
 
-- **Identité, sessions et canaux** : [users](#users), [user_consents](#user_consents), [verification_challenges](#verification_challenges), [user_sessions](#user_sessions), [devices](#devices), [mfa_factors](#mfa_factors), [mfa_recovery_codes](#mfa_recovery_codes), [ussd_sessions](#ussd_sessions)
-- **Référentiels : pays, langues, devises, administrations, identifiants** : [countries](#countries), [locales](#locales), [currencies](#currencies), [exchange_rates](#exchange_rates), [tax_authorities](#tax_authorities), [tax_centres](#tax_centres), [identifier_schemes](#identifier_schemes)
-- **Organisations, rôles, accès et branding** : [organizations](#organizations), [organization_verifications](#organization_verifications), [organization_identifiers](#organization_identifiers), [fiscal_years](#fiscal_years), [roles](#roles), [permissions](#permissions), [role_permissions](#role_permissions), [organization_memberships](#organization_memberships), [access_grants](#access_grants), [platform_role_assignments](#platform_role_assignments), [invitations](#invitations)
-- **Comptabilité de trésorerie, tiers, catalogue et pièces** : [accounting_categories](#accounting_categories), [accounting_periods](#accounting_periods), [accounting_entries](#accounting_entries), [business_parties](#business_parties), [catalog_items](#catalog_items), [documents](#documents), [document_links](#document_links), [document_timestamps](#document_timestamps), [document_sequences](#document_sequences)
-- **Facturation, règlements, avances et avoirs** : [invoices](#invoices), [invoice_lines](#invoice_lines), [invoice_payments](#invoice_payments), [invoice_deliveries](#invoice_deliveries), [customer_advances](#customer_advances), [advance_applications](#advance_applications), [credit_note_applications](#credit_note_applications)
-- **Référentiel fiscal, obligations et calculs** : [tax_regimes](#tax_regimes), [organization_regime_assignments](#organization_regime_assignments), [tax_obligation_types](#tax_obligation_types), [tax_rule_sets](#tax_rule_sets), [tax_rules](#tax_rules), [tax_rule_test_cases](#tax_rule_test_cases), [organization_obligations](#organization_obligations), [tax_calculations](#tax_calculations), [tax_calculation_entries](#tax_calculation_entries)
-- **Dossiers de déclaration** : [declaration_cases](#declaration_cases), [declaration_events](#declaration_events), [declaration_review_flags](#declaration_review_flags)
-- **Paiements et reçus** : [payment_providers](#payment_providers), [payment_attempts](#payment_attempts), [payment_events](#payment_events), [payment_receipts](#payment_receipts)
-- **Plan comptable et partie double** : [account_plans](#account_plans), [ledger_accounts](#ledger_accounts), [accounting_category_accounts](#accounting_category_accounts), [journals](#journals), [journal_entries](#journal_entries), [journal_lines](#journal_lines)
-- **Trésorerie et imports** : [financial_accounts](#financial_accounts), [account_transactions](#account_transactions), [import_batches](#import_batches), [import_rows](#import_rows)
-- **Personnel et paie** : [employees](#employees), [payroll_runs](#payroll_runs), [payroll_lines](#payroll_lines)
-- **Intégrations : annuaire, capacités, routage, échanges, add-ons** : [integration_providers](#integration_providers), [integration_connections](#integration_connections), [integration_capability_types](#integration_capability_types), [integration_capabilities](#integration_capabilities), [integration_routes](#integration_routes), [integration_health](#integration_health), [integration_inbound_events](#integration_inbound_events), [integration_exchanges](#integration_exchanges), [integration_plans](#integration_plans), [integration_subscriptions](#integration_subscriptions)
-- **Plateforme d'applications (modèle Shopify)** : [api_scopes](#api_scopes), [api_rate_limit_policies](#api_rate_limit_policies), [app_listings](#app_listings), [app_versions](#app_versions), [app_credentials](#app_credentials), [app_installations](#app_installations), [app_installation_events](#app_installation_events), [app_access_tokens](#app_access_tokens), [oauth_authorization_codes](#oauth_authorization_codes), [webhook_topics](#webhook_topics), [webhook_subscriptions](#webhook_subscriptions), [webhook_deliveries](#webhook_deliveries), [metafield_definitions](#metafield_definitions), [metafield_values](#metafield_values), [extension_points](#extension_points), [app_extensions](#app_extensions), [app_plans](#app_plans), [app_subscriptions](#app_subscriptions)
-- **Audit, support, notifications, conformité et exploitation** : [audit_events](#audit_events), [support_tickets](#support_tickets), [support_ticket_messages](#support_ticket_messages), [notifications](#notifications), [notification_deliveries](#notification_deliveries), [notification_preferences](#notification_preferences), [message_templates](#message_templates), [outbox_events](#outbox_events), [api_idempotency_keys](#api_idempotency_keys), [data_requests](#data_requests), [retention_policies](#retention_policies), [state_transitions](#state_transitions)
-- **Vues** : [v_accounting_entries_overview](#v_accounting_entries_overview), [v_financial_account_balances](#v_financial_account_balances), [v_installed_apps](#v_installed_apps), [v_invoice_balances](#v_invoice_balances), [v_monthly_cashflow](#v_monthly_cashflow), [v_obligations_overview](#v_obligations_overview), [v_public_organizations](#v_public_organizations), [v_support_tickets_masked](#v_support_tickets_masked), [v_trial_balance](#v_trial_balance), [v_user_effective_permissions](#v_user_effective_permissions)
+- **Identité, sessions et canaux** — tables : [users](#users), [user_consents](#user_consents), [verification_challenges](#verification_challenges), [user_sessions](#user_sessions), [devices](#devices), [mfa_factors](#mfa_factors), [mfa_recovery_codes](#mfa_recovery_codes), [ussd_sessions](#ussd_sessions), [user_identity_providers](#user_identity_providers) · 4 type(s)
+- **Référentiels : pays, langues, devises, administrations, identifiants** — tables : [countries](#countries), [locales](#locales), [currencies](#currencies), [exchange_rates](#exchange_rates), [tax_authorities](#tax_authorities), [tax_centres](#tax_centres), [identifier_schemes](#identifier_schemes) · 3 fonction(s) · 1 type(s)
+- **Organisations, rôles, accès et branding** — tables : [organizations](#organizations), [organization_verifications](#organization_verifications), [organization_identifiers](#organization_identifiers), [fiscal_years](#fiscal_years), [roles](#roles), [permissions](#permissions), [role_permissions](#role_permissions), [organization_memberships](#organization_memberships), [access_grants](#access_grants), [platform_role_assignments](#platform_role_assignments), [invitations](#invitations) · 9 fonction(s) · 7 type(s)
+- **Comptabilité de trésorerie, tiers et pièces** — tables : [accounting_categories](#accounting_categories), [accounting_periods](#accounting_periods), [accounting_entries](#accounting_entries), [business_parties](#business_parties), [documents](#documents), [document_links](#document_links), [document_timestamps](#document_timestamps), [document_sequences](#document_sequences) · 8 fonction(s) · 5 type(s)
+- **Facturation, règlements, avances et avoirs** — tables : [invoices](#invoices), [invoice_lines](#invoice_lines), [invoice_payments](#invoice_payments), [invoice_deliveries](#invoice_deliveries), [customer_advances](#customer_advances), [advance_applications](#advance_applications), [credit_note_applications](#credit_note_applications) · 10 fonction(s) · 5 type(s)
+- **Référentiel fiscal, obligations et calculs** — tables : [tax_regimes](#tax_regimes), [organization_regime_assignments](#organization_regime_assignments), [tax_obligation_types](#tax_obligation_types), [tax_rule_sets](#tax_rule_sets), [tax_rules](#tax_rules), [tax_rule_test_cases](#tax_rule_test_cases), [organization_obligations](#organization_obligations), [tax_calculations](#tax_calculations), [tax_calculation_entries](#tax_calculation_entries) · 6 fonction(s) · 3 type(s)
+- **Dossiers de déclaration** — tables : [declaration_cases](#declaration_cases), [declaration_events](#declaration_events), [declaration_review_flags](#declaration_review_flags) · 3 fonction(s) · 5 type(s)
+- **Paiements et reçus** — tables : [payment_providers](#payment_providers), [payment_attempts](#payment_attempts), [payment_events](#payment_events), [payment_receipts](#payment_receipts) · 4 fonction(s) · 4 type(s)
+- **Plan comptable et partie double** — tables : [account_plans](#account_plans), [ledger_accounts](#ledger_accounts), [accounting_category_accounts](#accounting_category_accounts), [journals](#journals), [journal_entries](#journal_entries), [journal_lines](#journal_lines) · 4 fonction(s) · 3 type(s)
+- **Trésorerie et imports** — tables : [financial_accounts](#financial_accounts), [account_transactions](#account_transactions), [import_batches](#import_batches), [import_rows](#import_rows) · 1 fonction(s) · 6 type(s)
+- **Personnel et paie** — tables : [employees](#employees), [payroll_runs](#payroll_runs), [payroll_lines](#payroll_lines) · 3 fonction(s) · 1 type(s)
+- **Marketplace : catégories, produits, attributs et vitrine publique** — tables : [product_types](#product_types), [product_categories](#product_categories), [organization_product_categories](#organization_product_categories), [product_attribute_definitions](#product_attribute_definitions), [catalog_items](#catalog_items), [catalog_item_images](#catalog_item_images), [catalog_item_attribute_values](#catalog_item_attribute_values), [product_type_suggestions](#product_type_suggestions) · 4 fonction(s) · 3 type(s)
+- **Intégrations : annuaire, capacités, routage, échanges, add-ons** — tables : [integration_providers](#integration_providers), [integration_connections](#integration_connections), [integration_capability_types](#integration_capability_types), [integration_capabilities](#integration_capabilities), [integration_routes](#integration_routes), [integration_health](#integration_health), [integration_inbound_events](#integration_inbound_events), [integration_exchanges](#integration_exchanges), [integration_plans](#integration_plans), [integration_subscriptions](#integration_subscriptions) · 5 fonction(s) · 6 type(s)
+- **Plateforme d'applications (modèle Shopify)** — tables : [api_scopes](#api_scopes), [api_rate_limit_policies](#api_rate_limit_policies), [app_listings](#app_listings), [app_versions](#app_versions), [app_credentials](#app_credentials), [app_installations](#app_installations), [app_installation_events](#app_installation_events), [app_access_tokens](#app_access_tokens), [oauth_authorization_codes](#oauth_authorization_codes), [webhook_topics](#webhook_topics), [webhook_subscriptions](#webhook_subscriptions), [webhook_deliveries](#webhook_deliveries), [metafield_definitions](#metafield_definitions), [metafield_values](#metafield_values), [extension_points](#extension_points), [app_extensions](#app_extensions), [app_plans](#app_plans), [app_subscriptions](#app_subscriptions) · 11 fonction(s)
+- **Audit, support, notifications, conformité et exploitation** — tables : [audit_events](#audit_events), [support_tickets](#support_tickets), [support_ticket_messages](#support_ticket_messages), [notifications](#notifications), [notification_deliveries](#notification_deliveries), [notification_preferences](#notification_preferences), [message_templates](#message_templates), [outbox_events](#outbox_events), [api_idempotency_keys](#api_idempotency_keys), [data_requests](#data_requests), [retention_policies](#retention_policies), [state_transitions](#state_transitions) · 6 type(s)
+- **Fonctions transverses et utilitaires de base de données** — 11 fonction(s)
+- **Vues** : [v_accounting_entries_overview](#v_accounting_entries_overview), [v_financial_account_balances](#v_financial_account_balances), [v_installed_apps](#v_installed_apps), [v_invoice_balances](#v_invoice_balances), [v_monthly_cashflow](#v_monthly_cashflow), [v_obligations_overview](#v_obligations_overview), [v_public_catalog_items](#v_public_catalog_items), [v_public_organizations](#v_public_organizations), [v_support_tickets_masked](#v_support_tickets_masked), [v_trial_balance](#v_trial_balance), [v_user_effective_permissions](#v_user_effective_permissions)
 
 ## Identité, sessions et canaux
 
-### users
+### Tables
+
+#### users
 
 Compte de connexion d'une personne (UC-01). Ne porte aucune donnée fiscale ni comptable.
 
@@ -37,6 +45,7 @@ Compte de connexion d'une personne (UC-01). Ne porte aucune donnée fiscale ni c
 | `phone_e164`          | text        | oui  |                                       |                   | Personnelle | Téléphone au format E.164. Donnée personnelle. Unique parmi les comptes.                                                                          |
 | `phone_verified_at`   | timestamptz | oui  |                                       |                   | Technique   | Date et heure : phone verified.                                                                                                                   |
 | `password_hash`       | text        | oui  |                                       |                   | Secret      | Empreinte : password. Secret.                                                                                                                     |
+| `avatar_url`          | text        | oui  |                                       |                   | Technique   | URL HTTPS de l'avatar (profil utilisateur, en-tête, cartes de membre).                                                                            |
 | `status`              | user_status | non  | `'pending_verification'::user_status` |                   | Technique   | Statut de la ligne. Les transitions autorisées sont contrôlées par la base. Valeurs : pending_verification, active, locked, disabled, anonymized. |
 | `locale`              | text        | non  | `'fr'::text`                          | FK → locales.code | Technique   | Langue (code ISO 639).                                                                                                                            |
 | `failed_login_count`  | integer     | non  | `0`                                   |                   | Technique   | Nombre : failed login.                                                                                                                            |
@@ -57,6 +66,7 @@ Compte de connexion d'une personne (UC-01). Ne porte aucune donnée fiscale ni c
 
 - `users_active_needs_verified_contact` : `CHECK (((status <> 'active'::user_status) OR (email_verified_at IS NOT NULL) OR (phone_verified_at IS NOT NULL)))`
 - `users_anonymized_is_cleared` : `CHECK (((status <> 'anonymized'::user_status) OR ((email IS NULL) AND (phone_e164 IS NULL) AND (password_hash IS NULL) AND (anonymized_at IS NOT NULL))))`
+- `users_avatar_url_check` : `CHECK (((avatar_url IS NULL) OR (avatar_url ~ '^https://'::text)))`
 - `users_contact_required` : `CHECK (((email IS NOT NULL) OR (phone_e164 IS NOT NULL) OR (status = 'anonymized'::user_status)))`
 - `users_email_check` : `CHECK (((email IS NULL) OR ((email = lower(email)) AND (email ~ '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$'::text))))`
 - `users_email_verified_needs_email` : `CHECK (((email_verified_at IS NULL) OR (email IS NOT NULL)))`
@@ -76,9 +86,9 @@ Compte de connexion d'une personne (UC-01). Ne porte aucune donnée fiscale ni c
 
 **Triggers**
 
-- `users_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
+- `users_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
 
-### user_consents
+#### user_consents
 
 Preuve des acceptations (conditions d'utilisation, traitement des données) par version de document. Append-only.
 
@@ -88,7 +98,7 @@ Preuve des acceptations (conditions d'utilisation, traitement des données) par 
 | `user_id`          | uuid         | non  |                     | FK → users.id<br>UNIQUE(user_id, consent, document_version) | Technique   | Utilisateur concerné.                                                                                                                   |
 | `consent`          | consent_type | non  |                     | UNIQUE(user_id, consent, document_version)                  | Technique   | Consentement donné : conditions d'utilisation ou traitement des données personnelles. Valeurs : terms_of_use, personal_data_processing. |
 | `document_version` | text         | non  |                     | UNIQUE(user_id, consent, document_version)                  | Technique   | Version du document accepté, pour prouver ce qui a été accepté.                                                                         |
-| `accepted_at`      | timestamptz  | non  | `now()`             |                                                             | Technique   | Date et heure : accepted.                                                                                                               |
+| `accepted_at`      | timestamptz  | non  | `now()`             |                                                             | Technique   | Date et heure d'acceptation du document.                                                                                                |
 
 **Clés étrangères**
 
@@ -104,9 +114,9 @@ Preuve des acceptations (conditions d'utilisation, traitement des données) par 
 
 **Triggers**
 
-- `user_consents_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
+- `user_consents_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
 
-### verification_challenges
+#### verification_challenges
 
 Codes de vérification de contact, de récupération de compte et d'actions sensibles (UC-01). Le code n'est stocké que sous forme d'empreinte.
 
@@ -139,27 +149,29 @@ Codes de vérification de contact, de récupération de compte et d'actions sens
 
 - `verification_challenges_active_idx` : `CREATE INDEX verification_challenges_active_idx ON public.verification_challenges USING btree (user_id, purpose, created_at DESC) WHERE (consumed_at IS NULL)`
 
-### user_sessions
+#### user_sessions
 
 Sessions ou jetons de rafraîchissement révocables. Alimente aussi l'historique de connexion affiché dans le profil. Hypothèse H-09 (D-017 ouverte).
 
-| Colonne             | Type        | Null | Défaut              | Clés            | Sensibilité | Description                                                                                    |
-| ------------------- | ----------- | ---- | ------------------- | --------------- | ----------- | ---------------------------------------------------------------------------------------------- |
-| `id`                | uuid        | non  | `gen_random_uuid()` | PK              | Technique   | Identifiant unique de la ligne.                                                                |
-| `user_id`           | uuid        | non  |                     | FK → users.id   | Technique   | Utilisateur concerné.                                                                          |
-| `token_hash`        | text        | non  |                     | UNIQUE          | Secret      | Empreinte du jeton. Secret.                                                                    |
-| `ip_address`        | inet        | oui  |                     |                 | Personnelle | Adresse IP de la session. Donnée personnelle, à purger après la durée de conservation (D-014). |
-| `user_agent`        | text        | oui  |                     |                 | Personnelle | Navigateur ou application cliente, tronqué à 512 caractères. Donnée personnelle possible.      |
-| `created_at`        | timestamptz | non  | `now()`             |                 | Technique   | Date et heure de création.                                                                     |
-| `last_seen_at`      | timestamptz | non  | `now()`             |                 | Technique   | Dernière activité.                                                                             |
-| `expires_at`        | timestamptz | non  |                     |                 | Technique   | Date d'expiration.                                                                             |
-| `revoked_at`        | timestamptz | oui  |                     |                 | Technique   | Date de révocation.                                                                            |
-| `revocation_reason` | text        | oui  |                     |                 | Technique   | Motif de la révocation de la session.                                                          |
-| `device_id`         | uuid        | oui  |                     | FK → devices.id | Technique   | Appareil de la session.                                                                        |
+| Colonne             | Type        | Null | Défaut              | Clés                  | Sensibilité | Description                                                                                    |
+| ------------------- | ----------- | ---- | ------------------- | --------------------- | ----------- | ---------------------------------------------------------------------------------------------- |
+| `id`                | uuid        | non  | `gen_random_uuid()` | PK                    | Technique   | Identifiant unique de la ligne.                                                                |
+| `user_id`           | uuid        | non  |                     | FK → users.id         | Technique   | Utilisateur concerné.                                                                          |
+| `token_hash`        | text        | non  |                     | UNIQUE                | Secret      | Empreinte du jeton. Secret.                                                                    |
+| `ip_address`        | inet        | oui  |                     |                       | Personnelle | Adresse IP de la session. Donnée personnelle, à purger après la durée de conservation (D-014). |
+| `user_agent`        | text        | oui  |                     |                       | Personnelle | Navigateur ou application cliente, tronqué à 512 caractères. Donnée personnelle possible.      |
+| `created_at`        | timestamptz | non  | `now()`             |                       | Technique   | Date et heure de création.                                                                     |
+| `last_seen_at`      | timestamptz | non  | `now()`             |                       | Technique   | Dernière activité.                                                                             |
+| `expires_at`        | timestamptz | non  |                     |                       | Technique   | Date d'expiration.                                                                             |
+| `revoked_at`        | timestamptz | oui  |                     |                       | Technique   | Date de révocation.                                                                            |
+| `revocation_reason` | text        | oui  |                     |                       | Technique   | Motif de la révocation de la session.                                                          |
+| `organization_id`   | uuid        | oui  |                     | FK → organizations.id | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                 |
+| `device_id`         | uuid        | oui  |                     | FK → devices.id       | Technique   | Appareil de la session.                                                                        |
 
 **Clés étrangères**
 
 - `user_sessions_device_id_fkey` : (device_id) → devices(id), suppression : NO ACTION
+- `user_sessions_organization_id_fkey` : (organization_id) → organizations(id), suppression : SET NULL
 - `user_sessions_user_id_fkey` : (user_id) → users(id), suppression : NO ACTION
 
 **Contraintes de validité**
@@ -170,11 +182,12 @@ Sessions ou jetons de rafraîchissement révocables. Alimente aussi l'historique
 
 **Index**
 
+- `user_sessions_context_org_idx` : `CREATE INDEX user_sessions_context_org_idx ON public.user_sessions USING btree (organization_id) WHERE (organization_id IS NOT NULL)`
 - `user_sessions_device_idx` : `CREATE INDEX user_sessions_device_idx ON public.user_sessions USING btree (device_id) WHERE (device_id IS NOT NULL)`
 - `user_sessions_expiry_idx` : `CREATE INDEX user_sessions_expiry_idx ON public.user_sessions USING btree (expires_at)`
 - `user_sessions_live_idx` : `CREATE INDEX user_sessions_live_idx ON public.user_sessions USING btree (user_id) WHERE (revoked_at IS NULL)`
 
-### devices
+#### devices
 
 Appareils d'un utilisateur : révocation ciblée et notifications push.
 
@@ -204,7 +217,7 @@ Appareils d'un utilisateur : révocation ciblée et notifications push.
 
 - `devices_user_idx` : `CREATE INDEX devices_user_idx ON public.devices USING btree (user_id) WHERE (revoked_at IS NULL)`
 
-### mfa_factors
+#### mfa_factors
 
 Facteurs d'authentification renforcée d'un utilisateur. Aucun secret : une référence vers le coffre ou l'identifiant public d'une clé.
 
@@ -238,7 +251,7 @@ Facteurs d'authentification renforcée d'un utilisateur. Aucun secret : une réf
 - `mfa_factors_one_totp_key` : `CREATE UNIQUE INDEX mfa_factors_one_totp_key ON public.mfa_factors USING btree (user_id) WHERE ((kind = 'totp'::text) AND (revoked_at IS NULL))`
 - `mfa_factors_user_idx` : `CREATE INDEX mfa_factors_user_idx ON public.mfa_factors USING btree (user_id) WHERE (revoked_at IS NULL)`
 
-### mfa_recovery_codes
+#### mfa_recovery_codes
 
 Codes de secours à usage unique, stockés sous forme d'empreinte.
 
@@ -258,7 +271,7 @@ Codes de secours à usage unique, stockés sous forme d'empreinte.
 
 - `mfa_recovery_codes_user_idx` : `CREATE INDEX mfa_recovery_codes_user_idx ON public.mfa_recovery_codes USING btree (user_id) WHERE (used_at IS NULL)`
 
-### ussd_sessions
+#### ussd_sessions
 
 Sessions USSD. Le numéro de l'abonné n'est conservé que sous forme d'empreinte.
 
@@ -299,9 +312,53 @@ Sessions USSD. Le numéro de l'abonné n'est conservé que sous forme d'empreint
 - `ussd_sessions_expiry_idx` : `CREATE INDEX ussd_sessions_expiry_idx ON public.ussd_sessions USING btree (expires_at) WHERE (closed_at IS NULL)`
 - `ussd_sessions_msisdn_idx` : `CREATE INDEX ussd_sessions_msisdn_idx ON public.ussd_sessions USING btree (msisdn_hash, created_at DESC)`
 
+#### user_identity_providers
+
+Association multi-provider OAuth 2.0 — un utilisateur peut lier plusieurs fournisseurs externes (Google, FaceBook, Apple).
+
+| Colonne        | Type        | Null | Défaut              | Clés                                                   | Sensibilité | Description                                                                         |
+| -------------- | ----------- | ---- | ------------------- | ------------------------------------------------------ | ----------- | ----------------------------------------------------------------------------------- |
+| `id`           | uuid        | non  | `gen_random_uuid()` | PK                                                     | Technique   | Identifiant unique de la ligne.                                                     |
+| `user_id`      | uuid        | non  |                     | FK → users.id<br>UNIQUE(user_id, provider)             | Technique   | Utilisateur concerné.                                                               |
+| `provider`     | text        | non  |                     | UNIQUE(provider, subject)<br>UNIQUE(user_id, provider) | Technique   | Nom du provider OAuth (google, facebook, apple). Valeurs : google, facebook, apple. |
+| `subject`      | text        | non  |                     | UNIQUE(provider, subject)                              | Technique   | Identifiant immuable du compte chez le provider OAuth (champ sub).                  |
+| `email`        | text        | oui  |                     |                                                        | Personnelle | Adresse de courriel en minuscules. Donnée personnelle.                              |
+| `display_name` | text        | oui  |                     |                                                        | Technique   | Nom affiché retourné par le provider OAuth.                                         |
+| `avatar_url`   | text        | oui  |                     |                                                        | Technique   | URL HTTPS de l'avatar (profil utilisateur, en-tête, cartes de membre).              |
+| `linked_at`    | timestamptz | non  | `now()`             |                                                        | Technique   | Date et heure de liaison du compte externe.                                         |
+| `last_used_at` | timestamptz | oui  |                     |                                                        | Technique   | Dernière utilisation.                                                               |
+
+**Clés étrangères**
+
+- `user_identity_providers_user_id_fkey` : (user_id) → users(id), suppression : CASCADE
+
+**Unicité composite**
+
+- `user_identity_providers_provider_subject_key` : (provider, subject)
+- `user_identity_providers_user_provider_key` : (user_id, provider)
+
+**Contraintes de validité**
+
+- `user_identity_providers_avatar_url_check` : `CHECK (((avatar_url IS NULL) OR (avatar_url ~ '^https://'::text)))`
+- `user_identity_providers_display_name_check` : `CHECK (((display_name IS NULL) OR (char_length(display_name) <= 200)))`
+- `user_identity_providers_email_check` : `CHECK (((email IS NULL) OR ((email = lower(email)) AND (email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'::text))))`
+- `user_identity_providers_provider_check` : `CHECK ((provider = ANY (ARRAY['google'::text, 'facebook'::text, 'apple'::text])))`
+- `user_identity_providers_subject_check` : `CHECK (((char_length(btrim(subject)) >= 1) AND (char_length(btrim(subject)) <= 255)))`
+
+### Types (énumérations)
+
+| Type                | Valeurs                                                              | Description                                                                               |
+| ------------------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `challenge_purpose` | `signup`, `contact_change`, `password_reset`, `sensitive_action`     | Énumération challenge purpose : signup, contact_change, password_reset, sensitive_action. |
+| `consent_type`      | `terms_of_use`, `personal_data_processing`                           | Énumération consent type : terms_of_use, personal_data_processing.                        |
+| `contact_channel`   | `email`, `phone`                                                     | Énumération contact channel : email, phone.                                               |
+| `user_status`       | `pending_verification`, `active`, `locked`, `disabled`, `anonymized` | Énumération user status : pending_verification, active, locked, disabled, anonymized.     |
+
 ## Référentiels : pays, langues, devises, administrations, identifiants
 
-### countries
+### Tables
+
+#### countries
 
 Pays d'exercice : devise et langue par défaut, fuseau horaire, appartenance à la CEMAC et à l'OHADA. Les six États de la CEMAC sont chargés.
 
@@ -312,6 +369,7 @@ Pays d'exercice : devise et langue par défaut, fuseau horaire, appartenance à 
 | `name_en`          | text    | non  |         |                      | Technique   | Nom en anglais.                                                   |
 | `phone_prefix`     | text    | non  |         |                      | Technique   | Indicatif téléphonique international.                             |
 | `default_currency` | char(3) | non  |         | FK → currencies.code | Technique   | Devise par défaut du pays.                                        |
+| `logo_url`         | text    | oui  |         |                      | Technique   | URL HTTPS du logo.                                                |
 | `default_locale`   | text    | non  |         | FK → locales.code    | Technique   | Langue par défaut du pays.                                        |
 | `timezone`         | text    | non  |         |                      | Technique   | Fuseau horaire (nom IANA).                                        |
 | `is_cemac`         | boolean | non  | `false` |                      | Technique   | Vrai si le pays appartient à la CEMAC.                            |
@@ -326,9 +384,10 @@ Pays d'exercice : devise et langue par défaut, fuseau horaire, appartenance à 
 **Contraintes de validité**
 
 - `countries_code_check` : `CHECK ((code ~ '^[A-Z]{2}$'::text))`
+- `countries_logo_url_check` : `CHECK (((logo_url IS NULL) OR (logo_url ~ '^https://'::text)))`
 - `countries_phone_prefix_check` : `CHECK ((phone_prefix ~ '^\+[0-9]{1,4}$'::text))`
 
-### locales
+#### locales
 
 Langues d'interface disponibles, avec le sens d'écriture (droite à gauche pour l'arabe).
 
@@ -336,14 +395,16 @@ Langues d'interface disponibles, avec le sens d'écriture (droite à gauche pour
 | ------------ | ------- | ---- | ------- | ---- | ----------- | ----------------------------------------------------------------- |
 | `code`       | text    | non  |         | PK   | Technique   | Code court stable, utilisé dans les échanges et la configuration. |
 | `name`       | text    | non  |         |      | Technique   | Nom ou libellé.                                                   |
+| `logo_url`   | text    | oui  |         |      | Technique   | URL HTTPS du logo.                                                |
 | `is_rtl`     | boolean | non  | `false` |      | Technique   | Vrai si la langue s'écrit de droite à gauche.                     |
 | `is_enabled` | boolean | non  | `true`  |      | Technique   | Vrai si l'élément est activé.                                     |
 
 **Contraintes de validité**
 
 - `locales_code_check` : `CHECK ((code ~ '^[a-z]{2,3}$'::text))`
+- `locales_logo_url_check` : `CHECK (((logo_url IS NULL) OR (logo_url ~ '^https://'::text)))`
 
-### currencies
+#### currencies
 
 Devises autorisées. Seule XAF est chargée (D-019 : FCFA uniquement au lancement).
 
@@ -359,7 +420,7 @@ Devises autorisées. Seule XAF est chargée (D-019 : FCFA uniquement au lancemen
 - `currencies_code_check` : `CHECK ((code ~ '^[A-Z]{3}$'::text))`
 - `currencies_minor_unit_check` : `CHECK (((minor_unit >= 0) AND (minor_unit <= 4)))`
 
-### exchange_rates
+#### exchange_rates
 
 Taux de change historisés avec leur source. La parité fixe du franc CFA avec l'euro est chargée. Ajout seul.
 
@@ -399,9 +460,9 @@ Taux de change historisés avec leur source. La parité fixe du franc CFA avec l
 
 **Triggers**
 
-- `exchange_rates_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
+- `exchange_rates_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
 
-### tax_authorities
+#### tax_authorities
 
 Administrations fiscales par pays (DGI et équivalents). Rattachement d'une organisation et des jeux de règles.
 
@@ -412,7 +473,8 @@ Administrations fiscales par pays (DGI et équivalents). Rattachement d'une orga
 | `code`         | text        | non  |                     | UNIQUE                                          | Technique   | Code court stable, utilisé dans les échanges et la configuration.               |
 | `name`         | text        | non  |                     |                                                 | Technique   | Nom ou libellé.                                                                 |
 | `kind`         | text        | non  |                     |                                                 | Technique   | Catégorie de l'objet. Valeurs : tax, customs, social_security, treasury, other. |
-| `website_url`  | text        | oui  |                     |                                                 | Technique   | Site officiel de l'organisation.                                                |
+| `logo_url`     | text        | oui  |                     |                                                 | Technique   | URL HTTPS du logo.                                                              |
+| `website_url`  | text        | oui  |                     |                                                 | Technique   | Adresse du site officiel.                                                       |
 | `created_at`   | timestamptz | non  | `now()`             |                                                 | Technique   | Date et heure de création.                                                      |
 
 **Clés étrangères**
@@ -427,13 +489,14 @@ Administrations fiscales par pays (DGI et équivalents). Rattachement d'une orga
 
 - `tax_authorities_code_check` : `CHECK ((code ~ '^[a-z0-9_]+$'::text))`
 - `tax_authorities_kind_check` : `CHECK ((kind = ANY (ARRAY['tax'::text, 'customs'::text, 'social_security'::text, 'treasury'::text, 'other'::text])))`
+- `tax_authorities_logo_url_check` : `CHECK (((logo_url IS NULL) OR (logo_url ~ '^https://'::text)))`
 - `tax_authorities_website_url_check` : `CHECK (((website_url IS NULL) OR (website_url ~ '^https://'::text)))`
 
 **Index**
 
 - `tax_authorities_country_idx` : `CREATE INDEX tax_authorities_country_idx ON public.tax_authorities USING btree (country_code)`
 
-### tax_centres
+#### tax_centres
 
 Centres de rattachement d'une administration fiscale (centre des grandes entreprises, centre des impôts, etc.). Vide : à alimenter avec l'administration.
 
@@ -460,7 +523,7 @@ Centres de rattachement d'une administration fiscale (centre des grandes entrepr
 
 - `tax_centres_code_check` : `CHECK ((code ~ '^[a-z0-9_]+$'::text))`
 
-### identifier_schemes
+#### identifier_schemes
 
 Types d'identifiants officiels par pays (NIU, RCCM...). Le format n'est contrôlé que s'il a été confirmé.
 
@@ -484,9 +547,25 @@ Types d'identifiants officiels par pays (NIU, RCCM...). Le format n'est contrôl
 - `identifier_schemes_kind_check` : `CHECK ((kind = ANY (ARRAY['tax_id'::text, 'company_registry'::text, 'national_id'::text, 'social_security'::text, 'other'::text])))`
 - `identifier_schemes_regex_needs_confirmation` : `CHECK (((format_regex IS NULL) OR format_confirmed))`
 
+### Fonctions
+
+| Nom                    | Arguments                                              | Retour    | Appelable (backend) | Utilisée par (triggers) | Description                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------ | --------- | ------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fx_rate`              | `p_from character, p_to character, p_on date`          | `numeric` | Oui                 | —                       | Retourne le taux de conversion entre deux devises à une date, en direct, inverse ou via l'euro. NULL si aucun taux.                                                                    |
+| `fx_tolerance`         | `p_currency character`                                 | `numeric` | Oui                 | —                       | Tolérance d'arrondi d'une devise : une demi-unité de sa plus petite décimale.                                                                                                          |
+| `sync_ensure_currency` | `p_code character, p_name text, p_minor_unit smallint` | `void`    | Oui                 | —                       | Auto-crée une devise désactivée (is_enabled = false) si absente. Utilisée exclusivement par SyncExchangeRatesUseCase. SECURITY DEFINER pour contourner le REVOKE de la migration 0011. |
+
+### Types (énumérations)
+
+| Type                   | Valeurs                                              | Description                                                                      |
+| ---------------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `exchange_rate_source` | `fixed_parity`, `central_bank`, `provider`, `manual` | Énumération exchange rate source : fixed_parity, central_bank, provider, manual. |
+
 ## Organisations, rôles, accès et branding
 
-### organizations
+### Tables
+
+#### organizations
 
 Espace de travail d'un contribuable : personne physique (individual) ou entité (legal_entity). Hypothèse H-01 pour D-004 : un seul concept porte profil fiscal et organisation.
 
@@ -509,6 +588,8 @@ Espace de travail d'un contribuable : personne physique (individual) ou entité 
 | `created_at`                 | timestamptz         | non  | `now()`                              |                                                          | Technique   | Date et heure de création.                                                                                                                                      |
 | `updated_at`                 | timestamptz         | non  | `now()`                              |                                                          | Technique   | Date et heure de la dernière modification.                                                                                                                      |
 | `closed_at`                  | timestamptz         | oui  |                                      |                                                          | Technique   | Date de fermeture.                                                                                                                                              |
+| `closed_by`                  | uuid                | oui  |                                      | FK → users.id                                            | Technique   | Référence vers users(id).                                                                                                                                       |
+| `closed_reason`              | text                | oui  |                                      |                                                          | Technique   | Motif de la fermeture (3–500 chars). NULL si active ou motif non renseigné.                                                                                     |
 | `tax_authority_id`           | uuid                | oui  |                                      | FK → tax_authorities.id<br>FK → tax_centres.authority_id | Technique   | Administration fiscale compétente.                                                                                                                              |
 | `tax_centre_id`              | uuid                | oui  |                                      | FK → tax_centres.id                                      | Technique   | Centre de rattachement fiscal.                                                                                                                                  |
 | `fiscal_year_start_month`    | smallint            | non  | `1`                                  |                                                          | Technique   | Mois de début de l'exercice fiscal, de 1 à 12.                                                                                                                  |
@@ -534,6 +615,7 @@ Espace de travail d'un contribuable : personne physique (individual) ou entité 
 
 - `organizations_account_plan_id_fkey` : (account_plan_id) → account_plans(id), suppression : NO ACTION
 - `organizations_base_currency_fkey` : (base_currency) → currencies(code), suppression : NO ACTION
+- `organizations_closed_by_fkey` : (closed_by) → users(id), suppression : NO ACTION
 - `organizations_country_fk` : (country_code) → countries(code), suppression : NO ACTION
 - `organizations_created_by_fkey` : (created_by) → users(id), suppression : NO ACTION
 - `organizations_tax_authority_id_fkey` : (tax_authority_id) → tax_authorities(id), suppression : NO ACTION
@@ -541,6 +623,8 @@ Espace de travail d'un contribuable : personne physique (individual) ou entité 
 
 **Contraintes de validité**
 
+- `organizations_closed_reason_check` : `CHECK (((closed_reason IS NULL) OR ((char_length(btrim(closed_reason)) >= 3) AND (char_length(closed_reason) <= 500))))`
+- `organizations_closure_consistency` : `CHECK (((closed_at IS NULL) = (closed_by IS NULL)))`
 - `organizations_contact_email_check` : `CHECK (((contact_email IS NULL) OR ((contact_email = lower(contact_email)) AND (contact_email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'::text))))`
 - `organizations_contact_phone_check` : `CHECK (((contact_phone IS NULL) OR (contact_phone ~ '^\+[1-9][0-9]{7,14}$'::text)))`
 - `organizations_country_code_check` : `CHECK ((country_code ~ '^[A-Z]{2}$'::text))`
@@ -561,21 +645,23 @@ Espace de travail d'un contribuable : personne physique (individual) ou entité 
 
 **Index**
 
+- `organizations_closed_at_idx` : `CREATE INDEX organizations_closed_at_idx ON public.organizations USING btree (closed_at) WHERE (closed_at IS NOT NULL)`
 - `organizations_created_by_idx` : `CREATE INDEX organizations_created_by_idx ON public.organizations USING btree (created_by)`
 - `organizations_marketplace_idx` : `CREATE INDEX organizations_marketplace_idx ON public.organizations USING btree (sort_order, is_featured DESC, legal_name) WHERE (is_marketplace_public AND (closed_at IS NULL))`
 - `organizations_slug_key` : `CREATE UNIQUE INDEX organizations_slug_key ON public.organizations USING btree (slug) WHERE ((slug IS NOT NULL) AND (closed_at IS NULL))`
 
 **Triggers**
 
-- `organizations_base_currency_guard`
-- `organizations_close_identifiers`
-- `organizations_marketplace_publish` : BEFORE UPDATE → `organizations_marketplace_publish_guard()`
-- `organizations_row_version` : BEFORE UPDATE → `bump_row_version()`
-- `organizations_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
-- `organizations_tax_authority_guard`
-- `organizations_verification_transition` : BEFORE UPDATE → `enforce_state_transition('organization_verification', 'verification_status')`
+- `organizations_base_currency_guard` : BEFORE UPDATE OF base_currency → `organization_base_currency_guard()` — La devise de référence ne change plus dès que l'organisation a des données comptables.
+- `organizations_close_identifiers` : AFTER UPDATE OF closed_at → `organization_close_identifiers()` — Libère les identifiants d'une organisation clôturée.
+- `organizations_close_pending_invitations` : AFTER UPDATE OF closed_at → `organization_close_pending_invitations()` — Révoque les invitations en attente à la clôture de l'organisation.
+- `organizations_marketplace_publish` : BEFORE UPDATE → `organizations_marketplace_publish_guard()` — Met à jour marketplace_published_at quand is_marketplace_public bascule de false à true (publie) ou true à false (dépublie).
+- `organizations_row_version` : BEFORE UPDATE → `bump_row_version()` — Incrémente la version de ligne à chaque modification pour la détection de conflit hors connexion.
+- `organizations_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+- `organizations_tax_authority_guard` : BEFORE INSERT OR UPDATE OF country_code, tax_authority_id → `organization_tax_authority_guard()` — L'administration fiscale d'une organisation appartient à son pays.
+- `organizations_verification_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### organization_verifications
+#### organization_verifications
 
 Historique des vérifications d'identité, de NIU et d'activité avec leur résultat et leur source (UC-02). Append-only.
 
@@ -608,9 +694,9 @@ Historique des vérifications d'identité, de NIU et d'activité avec leur résu
 
 **Triggers**
 
-- `organization_verifications_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
+- `organization_verifications_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
 
-### organization_identifiers
+#### organization_identifiers
 
 Identifiants officiels d'une organisation selon le schéma du pays, avec leur résultat de vérification. Un identifiant ne peut appartenir qu'à une organisation active.
 
@@ -619,7 +705,7 @@ Identifiants officiels d'une organisation selon le schéma du pays, avec leur r�
 | `id`                  | uuid                | non  | `gen_random_uuid()`              | PK                                                                   | Technique   | Identifiant unique de la ligne.                                                                   |
 | `organization_id`     | uuid                | non  |                                  | FK → organizations.id<br>UNIQUE(organization_id, scheme_code)        | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                    |
 | `scheme_code`         | text                | non  |                                  | FK → identifier_schemes.code<br>UNIQUE(organization_id, scheme_code) | Technique   | Schéma d'identifiant utilisé.                                                                     |
-| `value`               | text                | non  |                                  |                                                                      | Technique   | Valeur au format JSON, conforme au type de la définition.                                         |
+| `value`               | text                | non  |                                  |                                                                      | Technique   | Valeur de l'identifiant officiel (normalisée en majuscules).                                      |
 | `verification_result` | verification_result | non  | `'pending'::verification_result` |                                                                      | Technique   | Résultat de la vérification de l'identifiant. Valeurs : pending, verified, failed, unavailable.   |
 | `verification_source` | verification_source | oui  |                                  |                                                                      | Technique   | Origine de la vérification : revue manuelle ou intégration. Valeurs : manual_review, integration. |
 | `verified_at`         | timestamptz         | oui  |                                  |                                                                      | Technique   | Date de vérification.                                                                             |
@@ -648,9 +734,9 @@ Identifiants officiels d'une organisation selon le schéma du pays, avec leur r�
 
 **Triggers**
 
-- `organization_identifiers_guard`
+- `organization_identifiers_guard` : BEFORE INSERT OR UPDATE OF scheme_code, value, organization_id → `organization_identifier_guard()` — Un identifiant respecte le schéma de son pays et le format confirmé.
 
-### fiscal_years
+#### fiscal_years
 
 Exercices fiscaux d'une organisation, sans chevauchement. Un exercice clôturé n'accepte plus de comptabilisation.
 
@@ -681,7 +767,7 @@ Exercices fiscaux d'une organisation, sans chevauchement. Un exercice clôturé 
 - `fiscal_years_label_check` : `CHECK (((char_length(btrim(label)) >= 1) AND (char_length(btrim(label)) <= 40)))`
 - `fiscal_years_no_overlap` : `EXCLUDE USING gist (organization_id WITH =, period WITH &&)`
 
-### roles
+#### roles
 
 Rôles d'organisation ou de plateforme. Les rôles système (organization_id nul) sont fixes (H-04, D-011).
 
@@ -709,7 +795,7 @@ Rôles d'organisation ou de plateforme. Les rôles système (organization_id nul
 
 - `roles_code_key` : `CREATE UNIQUE INDEX roles_code_key ON public.roles USING btree (code, COALESCE(organization_id, '00000000-0000-0000-0000-000000000000'::uuid))`
 
-### permissions
+#### permissions
 
 Catalogue des permissions atomiques vérifiées côté serveur.
 
@@ -723,7 +809,7 @@ Catalogue des permissions atomiques vérifiées côté serveur.
 
 - `permissions_code_check` : `CHECK ((code ~ '^[a-z_]+\.[a-z_]+$'::text))`
 
-### role_permissions
+#### role_permissions
 
 Association rôle - permission.
 
@@ -741,7 +827,7 @@ Association rôle - permission.
 
 - `role_permissions_permission_idx` : `CREATE INDEX role_permissions_permission_idx ON public.role_permissions USING btree (permission_code)`
 
-### organization_memberships
+#### organization_memberships
 
 Appartenance d'un utilisateur à une organisation (UC-08). Une seule ligne par couple, l'historique de statut passe par l'audit.
 
@@ -777,10 +863,10 @@ Appartenance d'un utilisateur à une organisation (UC-08). Une seule ligne par c
 
 **Triggers**
 
-- `organization_memberships_cascade`
-- `organization_memberships_keep_owner` : AFTER UPDATE → `organization_keeps_owner()`
+- `organization_memberships_cascade` : AFTER UPDATE OF status → `membership_revocation_cascade()` — Révoquer un membre révoque tous ses droits.
+- `organization_memberships_keep_owner` : AFTER UPDATE → `organization_keeps_owner()` — Une organisation conserve toujours un propriétaire actif.
 
-### access_grants
+#### access_grants
 
 Rôle attribué à un membre, avec périmètre de période (comptable limité à une période) et durée de validité (UC-08).
 
@@ -817,10 +903,10 @@ Rôle attribué à un membre, avec périmètre de période (comptable limité à
 
 **Triggers**
 
-- `access_grants_keep_owner` : AFTER UPDATE → `organization_keeps_owner()`
-- `access_grants_scope`
+- `access_grants_keep_owner` : AFTER UPDATE → `organization_keeps_owner()` — Une organisation conserve toujours un propriétaire actif.
+- `access_grants_scope` : BEFORE INSERT OR UPDATE OF role_id, membership_id → `access_scope_guard()` — Un rôle d'organisation ne s'attribue pas comme rôle de plateforme et inversement.
 
-### platform_role_assignments
+#### platform_role_assignments
 
 Rôles de plateforme (administrateur, validateur de règles, support). Motif obligatoire. Aucun droit métier n'en découle.
 
@@ -852,9 +938,9 @@ Rôles de plateforme (administrateur, validateur de règles, support). Motif obl
 
 **Triggers**
 
-- `platform_role_assignments_scope`
+- `platform_role_assignments_scope` : BEFORE INSERT OR UPDATE OF role_id → `access_scope_guard()` — Un rôle d'organisation ne s'attribue pas comme rôle de plateforme et inversement.
 
-### invitations
+#### invitations
 
 Invitation d'un collaborateur ou comptable (UC-08). Le jeton n'est stocké que sous forme d'empreinte.
 
@@ -871,7 +957,7 @@ Invitation d'un collaborateur ou comptable (UC-08). Le jeton n'est stocké que s
 | `invited_by`      | uuid        | non  |                     | FK → users.id         | Technique   | Utilisateur qui a invité ce tiers (traçabilité).                                                     |
 | `created_at`      | timestamptz | non  | `now()`             |                       | Technique   | Date et heure de création.                                                                           |
 | `expires_at`      | timestamptz | non  |                     |                       | Technique   | Date d'expiration.                                                                                   |
-| `accepted_at`     | timestamptz | oui  |                     |                       | Technique   | Date et heure : accepted.                                                                            |
+| `accepted_at`     | timestamptz | oui  |                     |                       | Technique   | Date et heure d'acceptation de l'invitation.                                                         |
 | `accepted_by`     | uuid        | oui  |                     | FK → users.id         | Technique   | Référence vers users(id).                                                                            |
 | `revoked_at`      | timestamptz | oui  |                     |                       | Technique   | Date de révocation.                                                                                  |
 | `invitation_kind` | text        | non  | `'staff'::text`     |                       | Technique   | Nature de l'invitation : staff (rôle sur l'organisation), customer (client), supplier (fournisseur). |
@@ -901,39 +987,71 @@ Invitation d'un collaborateur ou comptable (UC-08). Le jeton n'est stocké que s
 
 **Triggers**
 
-- `invitations_scope`
+- `invitations_scope` : BEFORE INSERT OR UPDATE OF role_id → `access_scope_guard()` — Un rôle d'organisation ne s'attribue pas comme rôle de plateforme et inversement.
 
-## Comptabilité de trésorerie, tiers, catalogue et pièces
+### Fonctions
 
-### accounting_categories
+| Nom                                       | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)                                                       | Description                                                                                                                  |
+| ----------------------------------------- | --------- | --------- | ------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `access_scope_guard`                      | `—`       | `trigger` | Non (trigger)       | `access_grants_scope`, `invitations_scope`, `platform_role_assignments_scope` | Un rôle d'organisation ne s'attribue pas comme rôle de plateforme et inversement.                                            |
+| `membership_revocation_cascade`           | `—`       | `trigger` | Non (trigger)       | `organization_memberships_cascade`                                            | Révoquer un membre révoque tous ses droits.                                                                                  |
+| `organization_base_currency_guard`        | `—`       | `trigger` | Non (trigger)       | `organizations_base_currency_guard`                                           | La devise de référence ne change plus dès que l'organisation a des données comptables.                                       |
+| `organization_close_identifiers`          | `—`       | `trigger` | Non (trigger)       | `organizations_close_identifiers`                                             | Libère les identifiants d'une organisation clôturée.                                                                         |
+| `organization_close_pending_invitations`  | `—`       | `trigger` | Non (trigger)       | `organizations_close_pending_invitations`                                     | Révoque les invitations en attente à la clôture de l'organisation.                                                           |
+| `organization_identifier_guard`           | `—`       | `trigger` | Non (trigger)       | `organization_identifiers_guard`                                              | Un identifiant respecte le schéma de son pays et le format confirmé.                                                         |
+| `organization_keeps_owner`                | `—`       | `trigger` | Non (trigger)       | `access_grants_keep_owner`, `organization_memberships_keep_owner`             | Une organisation conserve toujours un propriétaire actif.                                                                    |
+| `organization_tax_authority_guard`        | `—`       | `trigger` | Non (trigger)       | `organizations_tax_authority_guard`                                           | L'administration fiscale d'une organisation appartient à son pays.                                                           |
+| `organizations_marketplace_publish_guard` | `—`       | `trigger` | Non (trigger)       | `organizations_marketplace_publish`                                           | Met à jour marketplace_published_at quand is_marketplace_public bascule de false à true (publie) ou true à false (dépublie). |
 
-Catégories de recettes et de dépenses propres à une organisation. Pas de catégories globales tant que D-005 est ouverte.
+### Types (énumérations)
 
-| Colonne           | Type        | Null | Défaut              | Clés                                                                                        | Sensibilité | Description                                                                    |
-| ----------------- | ----------- | ---- | ------------------- | ------------------------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------ |
-| `id`              | uuid        | non  | `gen_random_uuid()` | PK<br>UNIQUE(id, organization_id)                                                           | Technique   | Identifiant unique de la ligne.                                                |
-| `organization_id` | uuid        | non  |                     | FK → organizations.id<br>UNIQUE(id, organization_id)<br>UNIQUE(organization_id, kind, code) | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations. |
-| `kind`            | entry_kind  | non  |                     | UNIQUE(organization_id, kind, code)                                                         | Technique   | Catégorie de l'objet. Valeurs : income, expense.                               |
-| `code`            | text        | non  |                     | UNIQUE(organization_id, kind, code)                                                         | Technique   | Code court stable, utilisé dans les échanges et la configuration.              |
-| `label`           | text        | non  |                     |                                                                                             | Technique   | Libellé affiché.                                                               |
-| `is_active`       | boolean     | non  | `true`              |                                                                                             | Technique   | Vrai si l'élément est utilisable.                                              |
-| `created_at`      | timestamptz | non  | `now()`             |                                                                                             | Technique   | Date et heure de création.                                                     |
+| Type                  | Valeurs                                                                 | Description                                                                                      |
+| --------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `grant_status`        | `active`, `revoked`                                                     | Énumération grant status : active, revoked.                                                      |
+| `membership_status`   | `active`, `suspended`, `revoked`                                        | Énumération membership status : active, suspended, revoked.                                      |
+| `organization_kind`   | `individual`, `legal_entity`                                            | Énumération organization kind : individual, legal_entity.                                        |
+| `role_scope_kind`     | `organization`, `platform`                                              | Énumération role scope kind : organization, platform.                                            |
+| `verification_result` | `pending`, `verified`, `failed`, `unavailable`                          | Énumération verification result : pending, verified, failed, unavailable.                        |
+| `verification_source` | `manual_review`, `integration`                                          | Énumération verification source : manual_review, integration.                                    |
+| `verification_status` | `to_complete`, `in_verification`, `verified`, `to_correct`, `suspended` | Énumération verification status : to_complete, in_verification, verified, to_correct, suspended. |
+
+## Comptabilité de trésorerie, tiers et pièces
+
+### Tables
+
+#### accounting_categories
+
+Catégories de recettes et de dépenses. Une catégorie peut être partagée au niveau système (`is_system = true`) ou appartenir à une organisation (`is_system = false`). Les catégories système sont administrées par la plateforme; chaque organisation conserve également ses catégories propres.
+
+| Colonne           | Type        | Null | Défaut              | Clés                                                                      | Sensibilité | Description                                                                                |
+| ----------------- | ----------- | ---- | ------------------- | ------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------ |
+| `id`              | uuid        | non  | `gen_random_uuid()` | PK<br>UNIQUE(id, organization_id)                                         | Technique   | Identifiant unique de la ligne.                                                            |
+| `organization_id` | uuid        | oui  |                     | FK → organizations.id<br>UNIQUE(organization_id, kind, code)              | Technique   | Organisation propriétaire; `NULL` pour une catégorie système partagée.                     |
+| `is_system`       | boolean     | non  | `false`             | CHECK de portée                                                           | Technique   | Indique une catégorie système partagée; immuable après création.                           |
+| `kind`            | entry_kind  | non  |                     | UNIQUE(organization_id, kind, code)<br>UNIQUE(kind, code) partiel système | Technique   | Nature de la catégorie : `income` ou `expense`; immuable après création.                   |
+| `code`            | text        | non  |                     | UNIQUE(organization_id, kind, code)<br>UNIQUE(kind, code) partiel système | Technique   | Code court stable, utilisé dans les échanges et la configuration; immuable après création. |
+| `label`           | text        | non  |                     |                                                                           | Technique   | Libellé affiché, modifiable.                                                               |
+| `is_active`       | boolean     | non  | `true`              |                                                                           | Technique   | Vrai si l'élément est utilisable; le désactiver conserve les références historiques.       |
+| `created_at`      | timestamptz | non  | `now()`             |                                                                           | Technique   | Date et heure de création.                                                                 |
 
 **Clés étrangères**
 
-- `accounting_categories_organization_id_fkey` : (organization_id) → organizations(id), suppression : NO ACTION
+- `accounting_categories_organization_id_fkey` : (organization_id) → organizations(id), suppression : NO ACTION; applicable aux catégories d'organisation.
 
 **Unicité composite**
 
 - `accounting_categories_id_organization_id_key` : (id, organization_id)
 - `accounting_categories_organization_id_kind_code_key` : (organization_id, kind, code)
+- `accounting_categories_system_kind_code_key` : (kind, code), index unique partiel `WHERE is_system`.
 
 **Contraintes de validité**
 
 - `accounting_categories_code_check` : `CHECK ((code ~ '^[a-z0-9_]+$'::text))`
 - `accounting_categories_label_check` : `CHECK (((char_length(btrim(label)) >= 1) AND (char_length(btrim(label)) <= 120)))`
+- `accounting_categories_scope_check` : `is_system = true` implique `organization_id IS NULL`; sinon l'organisation est obligatoire.
+- Les triggers rendent `organization_id`, `is_system`, `kind` et `code` immuables et interdisent la suppression des catégories système.
 
-### accounting_periods
+#### accounting_periods
 
 Périodes comptables clôturées ou ouvertes, sans chevauchement. Une période clôturée refuse toute nouvelle validation sans correction tracée.
 
@@ -957,45 +1075,45 @@ Périodes comptables clôturées ou ouvertes, sans chevauchement. Une période c
 - `accounting_periods_closure` : `CHECK (((status = 'closed'::period_status) = ((closed_at IS NOT NULL) AND (closed_by IS NOT NULL))))`
 - `accounting_periods_no_overlap` : `EXCLUDE USING gist (organization_id WITH =, period WITH &&)`
 
-### accounting_entries
+#### accounting_entries
 
-Recettes et dépenses (UC-03). Une écriture sortie du brouillon est immuable : toute modification passe par une écriture de correction tracée.
+Recettes et dépenses (UC-03). Les catégories système peuvent être utilisées par plusieurs organisations, tandis que les catégories locales restent propres à leur organisation. Une écriture sortie du brouillon est immuable : toute modification passe par une écriture de correction tracée.
 
-| Colonne                | Type           | Null | Défaut                  | Clés                                                                                                                                                                                                                                                                                                               | Sensibilité | Description                                                                                                                   |
-| ---------------------- | -------------- | ---- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `id`                   | uuid           | non  | `gen_random_uuid()`     | PK<br>UNIQUE(id, organization_id)                                                                                                                                                                                                                                                                                  | Technique   | Identifiant unique de la ligne.                                                                                               |
-| `organization_id`      | uuid           | non  |                         | FK → accounting_categories.organization_id<br>FK → accounting_entries.organization_id<br>FK → financial_accounts.organization_id<br>FK → journal_entries.organization_id<br>FK → organizations.id<br>FK → business_parties.organization_id<br>UNIQUE(id, organization_id)<br>UNIQUE(organization_id, entry_number) | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                                                |
-| `entry_number`         | text           | non  |                         | UNIQUE(organization_id, entry_number)                                                                                                                                                                                                                                                                              | Technique   | Numéro lisible unique par organisation (par exemple TRX-2026-1012), produit avec next_sequence_value.                         |
-| `kind`                 | entry_kind     | non  |                         |                                                                                                                                                                                                                                                                                                                    | Technique   | Catégorie de l'objet. Valeurs : income, expense.                                                                              |
-| `entry_date`           | date           | non  |                         |                                                                                                                                                                                                                                                                                                                    | Technique   | Date de l'opération.                                                                                                          |
-| `amount`               | numeric(18,2)  | non  |                         |                                                                                                                                                                                                                                                                                                                    | Financière  | Montant en devise de la ligne, NUMERIC(18,2).                                                                                 |
-| `currency`             | char(3)        | non  | `'XAF'::bpchar`         | FK → currencies.code                                                                                                                                                                                                                                                                                               | Technique   | Devise du montant (code ISO 4217).                                                                                            |
-| `category_id`          | uuid           | non  |                         | FK → accounting_categories.id                                                                                                                                                                                                                                                                                      | Technique   | Référence vers accounting_categories(id).                                                                                     |
-| `description`          | text           | non  |                         |                                                                                                                                                                                                                                                                                                                    | Technique   | Texte descriptif.                                                                                                             |
-| `payment_method`       | payment_method | oui  |                         |                                                                                                                                                                                                                                                                                                                    | Technique   | Mode de paiement connu de l'opération. Valeurs : cash, bank_transfer, mobile_money, other.                                    |
-| `party_id`             | uuid           | oui  |                         | FK → business_parties.id                                                                                                                                                                                                                                                                                           | Technique   | Client ou fournisseur concerné.                                                                                               |
-| `status`               | entry_status   | non  | `'draft'::entry_status` |                                                                                                                                                                                                                                                                                                                    | Technique   | Statut de la ligne. Les transitions autorisées sont contrôlées par la base. Valeurs : draft, validated, corrected, cancelled. |
-| `created_by`           | uuid           | non  |                         | FK → users.id                                                                                                                                                                                                                                                                                                      | Technique   | Utilisateur qui a créé la ligne.                                                                                              |
-| `created_at`           | timestamptz    | non  | `now()`                 |                                                                                                                                                                                                                                                                                                                    | Technique   | Date et heure de création.                                                                                                    |
-| `updated_at`           | timestamptz    | non  | `now()`                 |                                                                                                                                                                                                                                                                                                                    | Technique   | Date et heure de la dernière modification.                                                                                    |
-| `validated_at`         | timestamptz    | oui  |                         |                                                                                                                                                                                                                                                                                                                    | Technique   | Date et heure : validated.                                                                                                    |
-| `validated_by`         | uuid           | oui  |                         | FK → users.id                                                                                                                                                                                                                                                                                                      | Technique   | Référence vers users(id).                                                                                                     |
-| `corrects_entry_id`    | uuid           | oui  |                         | FK → accounting_entries.id                                                                                                                                                                                                                                                                                         | Technique   | Référence vers accounting_entries(id).                                                                                        |
-| `correction_reason`    | text           | oui  |                         |                                                                                                                                                                                                                                                                                                                    | Technique   | Motif de la correction, obligatoire pour une écriture corrective.                                                             |
-| `cancelled_at`         | timestamptz    | oui  |                         |                                                                                                                                                                                                                                                                                                                    | Technique   | Date d'annulation.                                                                                                            |
-| `cancelled_by`         | uuid           | oui  |                         | FK → users.id                                                                                                                                                                                                                                                                                                      | Technique   | Référence vers users(id).                                                                                                     |
-| `cancellation_reason`  | text           | oui  |                         |                                                                                                                                                                                                                                                                                                                    | Technique   | Motif de l'annulation, obligatoire pour annuler.                                                                              |
-| `exchange_rate`        | numeric(20,10) | non  | `1`                     |                                                                                                                                                                                                                                                                                                                    | Technique   | Taux de conversion appliqué vers la devise de comparaison. 1 si la devise est identique.                                      |
-| `amount_base`          | numeric(18,2)  | non  |                         |                                                                                                                                                                                                                                                                                                                    | Financière  | Montant converti dans la devise de référence de l'organisation, utilisé pour les totaux et le calcul fiscal.                  |
-| `exchange_rate_id`     | uuid           | oui  |                         | FK → exchange_rates.id                                                                                                                                                                                                                                                                                             | Technique   | Taux de la table exchange_rates qui sert de justification, facultatif.                                                        |
-| `financial_account_id` | uuid           | oui  |                         | FK → financial_accounts.id                                                                                                                                                                                                                                                                                         | Technique   | Compte de trésorerie concerné.                                                                                                |
-| `journal_entry_id`     | uuid           | oui  |                         | FK → journal_entries.id                                                                                                                                                                                                                                                                                            | Technique   | Écriture de journal.                                                                                                          |
-| `row_version`          | integer        | non  | `1`                     |                                                                                                                                                                                                                                                                                                                    | Technique   | Version de la ligne, incrémentée à chaque modification, pour détecter les conflits d'édition hors connexion.                  |
+| Colonne                | Type           | Null | Défaut                  | Clés                                                                                                                                                                                                                                                                 | Sensibilité | Description                                                                                                                   |
+| ---------------------- | -------------- | ---- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | uuid           | non  | `gen_random_uuid()`     | PK<br>UNIQUE(id, organization_id)                                                                                                                                                                                                                                    | Technique   | Identifiant unique de la ligne.                                                                                               |
+| `organization_id`      | uuid           | non  |                         | FK → accounting_entries.organization_id<br>FK → financial_accounts.organization_id<br>FK → journal_entries.organization_id<br>FK → organizations.id<br>FK → business_parties.organization_id<br>UNIQUE(id, organization_id)<br>UNIQUE(organization_id, entry_number) | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                                                |
+| `entry_number`         | text           | non  |                         | UNIQUE(organization_id, entry_number)                                                                                                                                                                                                                                | Technique   | Numéro lisible unique par organisation (par exemple TRX-2026-1012), produit avec next_sequence_value.                         |
+| `kind`                 | entry_kind     | non  |                         |                                                                                                                                                                                                                                                                      | Technique   | Catégorie de l'objet. Valeurs : income, expense.                                                                              |
+| `entry_date`           | date           | non  |                         |                                                                                                                                                                                                                                                                      | Technique   | Date de l'opération.                                                                                                          |
+| `amount`               | numeric(18,2)  | non  |                         |                                                                                                                                                                                                                                                                      | Financière  | Montant en devise de la ligne, NUMERIC(18,2).                                                                                 |
+| `currency`             | char(3)        | non  | `'XAF'::bpchar`         | FK → currencies.code                                                                                                                                                                                                                                                 | Technique   | Devise du montant (code ISO 4217).                                                                                            |
+| `category_id`          | uuid           | non  |                         | FK → accounting_categories.id                                                                                                                                                                                                                                        | Technique   | Catégorie comptable de l'écriture (recette ou dépense) — table accounting_categories.                                         |
+| `description`          | text           | non  |                         |                                                                                                                                                                                                                                                                      | Technique   | Texte descriptif.                                                                                                             |
+| `payment_method`       | payment_method | oui  |                         |                                                                                                                                                                                                                                                                      | Technique   | Mode de paiement connu de l'opération. Valeurs : cash, bank_transfer, mobile_money, other.                                    |
+| `party_id`             | uuid           | oui  |                         | FK → business_parties.id                                                                                                                                                                                                                                             | Technique   | Client ou fournisseur concerné.                                                                                               |
+| `status`               | entry_status   | non  | `'draft'::entry_status` |                                                                                                                                                                                                                                                                      | Technique   | Statut de la ligne. Les transitions autorisées sont contrôlées par la base. Valeurs : draft, validated, corrected, cancelled. |
+| `created_by`           | uuid           | non  |                         | FK → users.id                                                                                                                                                                                                                                                        | Technique   | Utilisateur qui a créé la ligne.                                                                                              |
+| `created_at`           | timestamptz    | non  | `now()`                 |                                                                                                                                                                                                                                                                      | Technique   | Date et heure de création.                                                                                                    |
+| `updated_at`           | timestamptz    | non  | `now()`                 |                                                                                                                                                                                                                                                                      | Technique   | Date et heure de la dernière modification.                                                                                    |
+| `validated_at`         | timestamptz    | oui  |                         |                                                                                                                                                                                                                                                                      | Technique   | Date et heure : validated.                                                                                                    |
+| `validated_by`         | uuid           | oui  |                         | FK → users.id                                                                                                                                                                                                                                                        | Technique   | Référence vers users(id).                                                                                                     |
+| `corrects_entry_id`    | uuid           | oui  |                         | FK → accounting_entries.id                                                                                                                                                                                                                                           | Technique   | Référence vers accounting_entries(id).                                                                                        |
+| `correction_reason`    | text           | oui  |                         |                                                                                                                                                                                                                                                                      | Technique   | Motif de la correction, obligatoire pour une écriture corrective.                                                             |
+| `cancelled_at`         | timestamptz    | oui  |                         |                                                                                                                                                                                                                                                                      | Technique   | Date d'annulation.                                                                                                            |
+| `cancelled_by`         | uuid           | oui  |                         | FK → users.id                                                                                                                                                                                                                                                        | Technique   | Référence vers users(id).                                                                                                     |
+| `cancellation_reason`  | text           | oui  |                         |                                                                                                                                                                                                                                                                      | Technique   | Motif de l'annulation, obligatoire pour annuler.                                                                              |
+| `exchange_rate`        | numeric(20,10) | non  | `1`                     |                                                                                                                                                                                                                                                                      | Technique   | Taux de conversion appliqué vers la devise de comparaison. 1 si la devise est identique.                                      |
+| `amount_base`          | numeric(18,2)  | non  |                         |                                                                                                                                                                                                                                                                      | Financière  | Montant converti dans la devise de référence de l'organisation, utilisé pour les totaux et le calcul fiscal.                  |
+| `exchange_rate_id`     | uuid           | oui  |                         | FK → exchange_rates.id                                                                                                                                                                                                                                               | Technique   | Taux de la table exchange_rates qui sert de justification, facultatif.                                                        |
+| `financial_account_id` | uuid           | oui  |                         | FK → financial_accounts.id                                                                                                                                                                                                                                           | Technique   | Compte de trésorerie concerné.                                                                                                |
+| `journal_entry_id`     | uuid           | oui  |                         | FK → journal_entries.id                                                                                                                                                                                                                                              | Technique   | Écriture de journal.                                                                                                          |
+| `row_version`          | integer        | non  | `1`                     |                                                                                                                                                                                                                                                                      | Technique   | Version de la ligne, incrémentée à chaque modification, pour détecter les conflits d'édition hors connexion.                  |
 
 **Clés étrangères**
 
 - `accounting_entries_cancelled_by_fkey` : (cancelled_by) → users(id), suppression : NO ACTION
-- `accounting_entries_category_id_organization_id_fkey` : (category_id, organization_id) → accounting_categories(id, organization_id), suppression : NO ACTION
+- `accounting_entries_category_id_fkey` : (category_id) → accounting_categories(id), suppression : NO ACTION
 - `accounting_entries_corrects_entry_id_organization_id_fkey` : (corrects_entry_id, organization_id) → accounting_entries(id, organization_id), suppression : NO ACTION
 - `accounting_entries_created_by_fkey` : (created_by) → users(id), suppression : NO ACTION
 - `accounting_entries_currency_fkey` : (currency) → currencies(code), suppression : NO ACTION
@@ -1037,16 +1155,17 @@ Recettes et dépenses (UC-03). Une écriture sortie du brouillon est immuable : 
 
 **Triggers**
 
-- `accounting_entries_account_guard`
-- `accounting_entries_flag_declarations`
-- `accounting_entries_fx`
-- `accounting_entries_guard` : BEFORE INSERT OR DELETE OR UPDATE → `accounting_entry_guard()`
-- `accounting_entries_publish_event`
-- `accounting_entries_row_version` : BEFORE UPDATE → `bump_row_version()`
-- `accounting_entries_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
-- `accounting_entries_transition` : BEFORE UPDATE → `enforce_state_transition('accounting_entry', 'status')`
+- `accounting_entries_account_guard` : BEFORE INSERT OR UPDATE OF financial_account_id, currency → `accounting_entry_account_guard()` — Une écriture rattachée à un compte de trésorerie en partage la devise et le compte est ouvert.
+- `accounting_entries_category_scope_guard` : BEFORE INSERT OR UPDATE OF category_id, organization_id, kind → `accounting_entry_category_scope_guard()` — Une catégorie locale doit appartenir à l'organisation; une catégorie système est partageable et doit garder le même type de recette ou dépense.
+- `accounting_entries_flag_declarations` : AFTER UPDATE OF status → `accounting_entry_flag_declarations()` — Lève une alerte quand une écriture utilisée dans une déclaration envoyée est corrigée ou annulée.
+- `accounting_entries_fx` : BEFORE INSERT OR UPDATE OF currency, amount, exchange_rate, amount_base, exchange_rate_id → `accounting_entry_fx()` — Fixe ou contrôle le taux et le montant de référence d'une écriture en devise.
+- `accounting_entries_guard` : BEFORE INSERT OR DELETE OR UPDATE → `accounting_entry_guard()` — Garde-fou des écritures : immuabilité hors brouillon, corrections tracées, périodes clôturées.
+- `accounting_entries_publish_event` : AFTER UPDATE OF status → `publish_entry_event()` — Publie les événements de validation et de correction des écritures.
+- `accounting_entries_row_version` : BEFORE UPDATE → `bump_row_version()` — Incrémente la version de ligne à chaque modification pour la détection de conflit hors connexion.
+- `accounting_entries_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+- `accounting_entries_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### business_parties
+#### business_parties
 
 Clients et fournisseurs dans une seule table avec indicateurs de rôle (H-05, D-006).
 
@@ -1061,6 +1180,7 @@ Clients et fournisseurs dans une seule table avec indicateurs de rôle (H-05, D-
 | `email`                 | text        | oui  |                     |                                                      | Personnelle | Adresse de courriel en minuscules. Donnée personnelle.                                                                                                                                                                                  |
 | `city`                  | text        | oui  |                     |                                                      | Personnelle | Ville. Donnée personnelle quand elle se rapporte à une personne.                                                                                                                                                                        |
 | `address`               | text        | oui  |                     |                                                      | Personnelle | Adresse postale. Donnée personnelle.                                                                                                                                                                                                    |
+| `logo_url`              | text        | oui  |                     |                                                      | Technique   | URL HTTPS du logo.                                                                                                                                                                                                                      |
 | `tax_identifier`        | text        | oui  |                     |                                                      | Technique   | Identifiant fiscal du tiers, selon son schéma. Donnée personnelle.                                                                                                                                                                      |
 | `notes`                 | text        | oui  |                     |                                                      | Technique   | Notes libres.                                                                                                                                                                                                                           |
 | `created_at`            | timestamptz | non  | `now()`             |                                                      | Technique   | Date et heure de création.                                                                                                                                                                                                              |
@@ -1091,6 +1211,7 @@ Clients et fournisseurs dans une seule table avec indicateurs de rôle (H-05, D-
 - `business_parties_email_check` : `CHECK (((email IS NULL) OR (email = lower(email))))`
 - `business_parties_has_role` : `CHECK ((is_customer OR is_supplier))`
 - `business_parties_identifier_pair` : `CHECK (((tax_identifier IS NULL) = (tax_identifier_scheme IS NULL)))`
+- `business_parties_logo_url_check` : `CHECK (((logo_url IS NULL) OR (logo_url ~ '^https://'::text)))`
 - `business_parties_name_check` : `CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 250)))`
 - `business_parties_niu_check` : `CHECK (((tax_identifier IS NULL) OR ((tax_identifier = upper(tax_identifier)) AND (tax_identifier ~ '^[A-Z0-9]{5,30}$'::text))))`
 - `business_parties_phone_check` : `CHECK (((phone IS NULL) OR (phone ~ '^\+[1-9][0-9]{7,14}$'::text)))`
@@ -1105,55 +1226,10 @@ Clients et fournisseurs dans une seule table avec indicateurs de rôle (H-05, D-
 
 **Triggers**
 
-- `business_parties_row_version` : BEFORE UPDATE → `bump_row_version()`
-- `business_parties_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
+- `business_parties_row_version` : BEFORE UPDATE → `bump_row_version()` — Incrémente la version de ligne à chaque modification pour la détection de conflit hors connexion.
+- `business_parties_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
 
-### catalog_items
-
-Catalogue des produits et services d'une organisation, repris dans les lignes de facture.
-
-| Colonne                    | Type              | Null | Défaut              | Clés                                                 | Sensibilité | Description                                                                                                  |
-| -------------------------- | ----------------- | ---- | ------------------- | ---------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------ |
-| `id`                       | uuid              | non  | `gen_random_uuid()` | PK<br>UNIQUE(id, organization_id)                    | Technique   | Identifiant unique de la ligne.                                                                              |
-| `organization_id`          | uuid              | non  |                     | FK → organizations.id<br>UNIQUE(id, organization_id) | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                               |
-| `kind`                     | catalog_item_kind | non  |                     |                                                      | Technique   | Catégorie de l'objet. Valeurs : product, service.                                                            |
-| `sku`                      | text              | oui  |                     |                                                      | Technique   | Référence de l'article, unique par organisation.                                                             |
-| `name`                     | text              | non  |                     |                                                      | Technique   | Nom ou libellé.                                                                                              |
-| `description`              | text              | oui  |                     |                                                      | Technique   | Texte descriptif.                                                                                            |
-| `unit`                     | text              | oui  |                     |                                                      | Technique   | Unité de vente.                                                                                              |
-| `unit_price`               | numeric(18,4)     | non  |                     |                                                      | Financière  | Prix unitaire.                                                                                               |
-| `currency`                 | char(3)           | non  |                     | FK → currencies.code                                 | Technique   | Devise du montant (code ISO 4217).                                                                           |
-| `default_tax_rate_percent` | numeric(7,4)      | oui  |                     |                                                      | Financière  | Taux de taxe proposé par défaut, en pourcentage. Provient d'un référentiel validé ou d'une saisie explicite. |
-| `is_active`                | boolean           | non  | `true`              |                                                      | Technique   | Vrai si l'élément est utilisable.                                                                            |
-| `created_at`               | timestamptz       | non  | `now()`             |                                                      | Technique   | Date et heure de création.                                                                                   |
-| `updated_at`               | timestamptz       | non  | `now()`             |                                                      | Technique   | Date et heure de la dernière modification.                                                                   |
-
-**Clés étrangères**
-
-- `catalog_items_currency_fkey` : (currency) → currencies(code), suppression : NO ACTION
-- `catalog_items_organization_id_fkey` : (organization_id) → organizations(id), suppression : NO ACTION
-
-**Unicité composite**
-
-- `catalog_items_id_organization_id_key` : (id, organization_id)
-
-**Contraintes de validité**
-
-- `catalog_items_default_tax_rate_percent_check` : `CHECK (((default_tax_rate_percent IS NULL) OR ((default_tax_rate_percent >= (0)::numeric) AND (default_tax_rate_percent <= (100)::numeric))))`
-- `catalog_items_name_check` : `CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 200)))`
-- `catalog_items_sku_check` : `CHECK (((sku IS NULL) OR (sku ~ '^[A-Za-z0-9._-]{1,40}$'::text)))`
-- `catalog_items_unit_price_check` : `CHECK ((unit_price >= (0)::numeric))`
-
-**Index**
-
-- `catalog_items_name_trgm_idx` : `CREATE INDEX catalog_items_name_trgm_idx ON public.catalog_items USING gin (name extensions.gin_trgm_ops)`
-- `catalog_items_sku_key` : `CREATE UNIQUE INDEX catalog_items_sku_key ON public.catalog_items USING btree (organization_id, sku) WHERE (sku IS NOT NULL)`
-
-**Triggers**
-
-- `catalog_items_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
-
-### documents
+#### documents
 
 Métadonnées des pièces justificatives. Le fichier est hors base, référencé par storage_key opaque. Suppression logique uniquement.
 
@@ -1200,9 +1276,9 @@ Métadonnées des pièces justificatives. Le fichier est hors base, référencé
 
 **Triggers**
 
-- `documents_guard` : BEFORE DELETE OR UPDATE → `document_guard()`
+- `documents_guard` : BEFORE DELETE OR UPDATE → `document_guard()` — Pièces : suppression logique seule, métadonnées immuables.
 
-### document_links
+#### document_links
 
 Rattachement d'une pièce à exactement une cible (écriture, facture, déclaration, paiement ou profil), avec clés étrangères réelles.
 
@@ -1217,7 +1293,7 @@ Rattachement d'une pièce à exactement une cible (écriture, facture, déclarat
 | `payment_attempt_id`   | uuid        | oui  |                     | FK → payment_attempts.id                                                                                                                                                                                               | Technique   | Référence vers payment_attempts(id).                                           |
 | `organization_profile` | boolean     | non  | `false`             |                                                                                                                                                                                                                        | Technique   | Vrai si la pièce se rattache au profil de l'organisation.                      |
 | `linked_by`            | uuid        | non  |                     | FK → users.id                                                                                                                                                                                                          | Technique   | Référence vers users(id).                                                      |
-| `linked_at`            | timestamptz | non  | `now()`             |                                                                                                                                                                                                                        | Technique   | Date et heure : linked.                                                        |
+| `linked_at`            | timestamptz | non  | `now()`             |                                                                                                                                                                                                                        | Technique   | Date et heure de liaison du compte externe.                                    |
 
 **Clés étrangères**
 
@@ -1247,9 +1323,9 @@ Rattachement d'une pièce à exactement une cible (écriture, facture, déclarat
 
 **Triggers**
 
-- `document_links_guard` : BEFORE INSERT → `document_link_guard()`
+- `document_links_guard` : BEFORE INSERT → `document_link_guard()` — Une pièce supprimée ou infectée ne se rattache à rien.
 
-### document_timestamps
+#### document_timestamps
 
 Preuves d'horodatage d'un document (jeton signé par une autorité). Immuables, seule la première vérification s'enregistre.
 
@@ -1286,9 +1362,9 @@ Preuves d'horodatage d'un document (jeton signé par une autorité). Immuables, 
 
 **Triggers**
 
-- `document_timestamps_guard` : BEFORE DELETE OR UPDATE → `document_timestamp_guard()`
+- `document_timestamps_guard` : BEFORE DELETE OR UPDATE → `document_timestamp_guard()` — Preuve d'horodatage immuable, hors première vérification.
 
-### document_sequences
+#### document_sequences
 
 Compteurs de numérotation par organisation, clé et année. Incrément atomique sans trou dans la transaction appelante.
 
@@ -1309,9 +1385,34 @@ Compteurs de numérotation par organisation, clé et année. Incrément atomique
 - `document_sequences_sequence_key_check` : `CHECK ((sequence_key ~ '^[a-z_]+$'::text))`
 - `document_sequences_sequence_year_check` : `CHECK (((sequence_year >= 2000) AND (sequence_year <= 9999)))`
 
+### Fonctions
+
+| Nom                                  | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)                | Description                                                                                       |
+| ------------------------------------ | --------- | --------- | ------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `accounting_entry_account_guard`     | `—`       | `trigger` | Non (trigger)       | `accounting_entries_account_guard`     | Une écriture rattachée à un compte de trésorerie en partage la devise et le compte est ouvert.    |
+| `accounting_entry_flag_declarations` | `—`       | `trigger` | Non (trigger)       | `accounting_entries_flag_declarations` | Lève une alerte quand une écriture utilisée dans une déclaration envoyée est corrigée ou annulée. |
+| `accounting_entry_fx`                | `—`       | `trigger` | Non (trigger)       | `accounting_entries_fx`                | Fixe ou contrôle le taux et le montant de référence d'une écriture en devise.                     |
+| `accounting_entry_guard`             | `—`       | `trigger` | Non (trigger)       | `accounting_entries_guard`             | Garde-fou des écritures : immuabilité hors brouillon, corrections tracées, périodes clôturées.    |
+| `document_guard`                     | `—`       | `trigger` | Non (trigger)       | `documents_guard`                      | Pièces : suppression logique seule, métadonnées immuables.                                        |
+| `document_link_guard`                | `—`       | `trigger` | Non (trigger)       | `document_links_guard`                 | Une pièce supprimée ou infectée ne se rattache à rien.                                            |
+| `document_timestamp_guard`           | `—`       | `trigger` | Non (trigger)       | `document_timestamps_guard`            | Preuve d'horodatage immuable, hors première vérification.                                         |
+| `publish_entry_event`                | `—`       | `trigger` | Non (trigger)       | `accounting_entries_publish_event`     | Publie les événements de validation et de correction des écritures.                               |
+
+### Types (énumérations)
+
+| Type            | Valeurs                                                                                                               | Description                                                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `document_kind` | `receipt`, `invoice_pdf`, `supporting_document`, `identity_document`, `payment_receipt`, `declaration_proof`, `other` | Énumération document kind : receipt, invoice_pdf, supporting_document, identity_document, payment_receipt, declaration_proof, other. |
+| `entry_kind`    | `income`, `expense`                                                                                                   | Énumération entry kind : income, expense.                                                                                            |
+| `entry_status`  | `draft`, `validated`, `corrected`, `cancelled`                                                                        | Énumération entry status : draft, validated, corrected, cancelled.                                                                   |
+| `period_status` | `open`, `closed`                                                                                                      | Énumération period status : open, closed.                                                                                            |
+| `scan_status`   | `pending`, `clean`, `infected`, `failed`                                                                              | Énumération scan status : pending, clean, infected, failed.                                                                          |
+
 ## Facturation, règlements, avances et avoirs
 
-### invoices
+### Tables
+
+#### invoices
 
 Devis, factures et avoirs (UC-04). Le brouillon est libre ; après émission, le document est immuable. Les statuts payée, partiellement payée et en retard sont dérivés, voir v_invoice_balances.
 
@@ -1391,14 +1492,14 @@ Devis, factures et avoirs (UC-04). Le brouillon est libre ; après émission, le
 
 **Triggers**
 
-- `invoices_fx_guard`
-- `invoices_guard` : BEFORE INSERT OR DELETE OR UPDATE → `invoice_guard()`
-- `invoices_publish_event`
-- `invoices_row_version` : BEFORE UPDATE → `bump_row_version()`
-- `invoices_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
-- `invoices_transition` : BEFORE UPDATE → `enforce_state_transition('invoice', 'status')`
+- `invoices_fx_guard` : BEFORE INSERT OR UPDATE OF status, currency, subtotal, tax_total, total, exchange_rate, subtotal_base, tax_total_base, total_base → `invoice_fx()` — Fixe ou contrôle les montants de référence d'une facture en devise.
+- `invoices_guard` : BEFORE INSERT OR DELETE OR UPDATE → `invoice_guard()` — Garde-fou des documents commerciaux : naissance en brouillon, contrôle d'émission, immuabilité, annulation.
+- `invoices_publish_event` : AFTER UPDATE OF status → `publish_invoice_event()` — Publie les événements d'émission et d'annulation des documents commerciaux.
+- `invoices_row_version` : BEFORE UPDATE → `bump_row_version()` — Incrémente la version de ligne à chaque modification pour la détection de conflit hors connexion.
+- `invoices_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+- `invoices_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### invoice_lines
+#### invoice_lines
 
 Lignes d'un document commercial. Montants nets et taxes figés par l'application, vérifiés à l'émission contre les totaux.
 
@@ -1447,9 +1548,9 @@ Lignes d'un document commercial. Montants nets et taxes figés par l'application
 
 **Triggers**
 
-- `invoice_lines_guard` : BEFORE INSERT OR DELETE OR UPDATE → `invoice_line_guard()`
+- `invoice_lines_guard` : BEFORE INSERT OR DELETE OR UPDATE → `invoice_line_guard()` — Interdit de modifier les lignes d'un document qui n'est plus un brouillon.
 
-### invoice_payments
+#### invoice_payments
 
 Règlements reçus d'un client. manual : enregistré par l'utilisateur. provider : confirmé seulement par une tentative de paiement réussie.
 
@@ -1501,11 +1602,11 @@ Règlements reçus d'un client. manual : enregistré par l'utilisateur. provider
 
 **Triggers**
 
-- `invoice_payments_fx`
-- `invoice_payments_guard` : BEFORE INSERT OR UPDATE → `invoice_payment_guard()`
-- `invoice_payments_transition` : BEFORE UPDATE → `enforce_state_transition('invoice_payment', 'status')`
+- `invoice_payments_fx` : BEFORE INSERT OR UPDATE OF currency, amount, applied_amount, exchange_rate, invoice_id → `invoice_payment_fx()` — Fixe ou contrôle le montant imputé d'un règlement en devise différente de la facture.
+- `invoice_payments_guard` : BEFORE INSERT OR UPDATE → `invoice_payment_guard()` — Garde-fou des règlements : facture émise, preuve du prestataire, total non dépassé.
+- `invoice_payments_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### invoice_deliveries
+#### invoice_deliveries
 
 Envois d'une facture au client par courriel, WhatsApp, SMS, lien ou téléchargement.
 
@@ -1540,7 +1641,7 @@ Envois d'une facture au client par courriel, WhatsApp, SMS, lien ou télécharge
 
 - `invoice_deliveries_invoice_idx` : `CREATE INDEX invoice_deliveries_invoice_idx ON public.invoice_deliveries USING btree (invoice_id, created_at DESC)`
 
-### customer_advances
+#### customer_advances
 
 Sommes reçues d'un client avant facturation ou en excédent. Le solde restant ne change que par imputation.
 
@@ -1584,9 +1685,9 @@ Sommes reçues d'un client avant facturation ou en excédent. Le solde restant n
 
 **Triggers**
 
-- `customer_advances_guard` : BEFORE INSERT OR UPDATE → `customer_advance_guard()`
+- `customer_advances_guard` : BEFORE INSERT OR UPDATE → `customer_advance_guard()` — Une avance naît entière et son solde ne change que par imputation.
 
-### advance_applications
+#### advance_applications
 
 Imputation d'une avance client sur une facture. Ajout seul.
 
@@ -1622,10 +1723,10 @@ Imputation d'une avance client sur une facture. Ajout seul.
 
 **Triggers**
 
-- `advance_applications_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
-- `advance_applications_guard` : BEFORE INSERT → `advance_application_guard()`
+- `advance_applications_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
+- `advance_applications_guard` : BEFORE INSERT → `advance_application_guard()` — Imputation d'une avance : même client, solde suffisant, facture non dépassée, solde mis à jour.
 
-### credit_note_applications
+#### credit_note_applications
 
 Imputation d'un avoir sur la facture qu'il crédite. Ajout seul.
 
@@ -1657,12 +1758,39 @@ Imputation d'un avoir sur la facture qu'il crédite. Ajout seul.
 
 **Triggers**
 
-- `credit_note_applications_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
-- `credit_note_applications_guard` : BEFORE INSERT → `credit_note_application_guard()`
+- `credit_note_applications_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
+- `credit_note_applications_guard` : BEFORE INSERT → `credit_note_application_guard()` — Imputation d'un avoir : facture visée, même devise, totaux non dépassés.
+
+### Fonctions
+
+| Nom                             | Arguments                        | Retour    | Appelable (backend) | Utilisée par (triggers)          | Description                                                                                                 |
+| ------------------------------- | -------------------------------- | --------- | ------------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `advance_application_guard`     | `—`                              | `trigger` | Non (trigger)       | `advance_applications_guard`     | Imputation d'une avance : même client, solde suffisant, facture non dépassée, solde mis à jour.             |
+| `credit_note_application_guard` | `—`                              | `trigger` | Non (trigger)       | `credit_note_applications_guard` | Imputation d'un avoir : facture visée, même devise, totaux non dépassés.                                    |
+| `customer_advance_guard`        | `—`                              | `trigger` | Non (trigger)       | `customer_advances_guard`        | Une avance naît entière et son solde ne change que par imputation.                                          |
+| `invoice_fx`                    | `—`                              | `trigger` | Non (trigger)       | `invoices_fx_guard`              | Fixe ou contrôle les montants de référence d'une facture en devise.                                         |
+| `invoice_guard`                 | `—`                              | `trigger` | Non (trigger)       | `invoices_guard`                 | Garde-fou des documents commerciaux : naissance en brouillon, contrôle d'émission, immuabilité, annulation. |
+| `invoice_line_guard`            | `—`                              | `trigger` | Non (trigger)       | `invoice_lines_guard`            | Interdit de modifier les lignes d'un document qui n'est plus un brouillon.                                  |
+| `invoice_payment_fx`            | `—`                              | `trigger` | Non (trigger)       | `invoice_payments_fx`            | Fixe ou contrôle le montant imputé d'un règlement en devise différente de la facture.                       |
+| `invoice_payment_guard`         | `—`                              | `trigger` | Non (trigger)       | `invoice_payments_guard`         | Garde-fou des règlements : facture émise, preuve du prestataire, total non dépassé.                         |
+| `invoice_settled_amount`        | `p_invoice uuid, p_exclude uuid` | `numeric` | Oui                 | —                                | Somme réglée d'une facture : paiements confirmés, avances et avoirs imputés.                                |
+| `publish_invoice_event`         | `—`                              | `trigger` | Non (trigger)       | `invoices_publish_event`         | Publie les événements d'émission et d'annulation des documents commerciaux.                                 |
+
+### Types (énumérations)
+
+| Type                     | Valeurs                                                   | Description                                                                             |
+| ------------------------ | --------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `advance_status`         | `open`, `exhausted`, `refunded`                           | Énumération advance status : open, exhausted, refunded.                                 |
+| `invoice_doc_type`       | `invoice`, `quote`, `credit_note`                         | Énumération invoice doc type : invoice, quote, credit_note.                             |
+| `invoice_payment_source` | `manual`, `provider`                                      | Énumération invoice payment source : manual, provider.                                  |
+| `invoice_payment_status` | `pending_confirmation`, `confirmed`, `failed`, `reversed` | Énumération invoice payment status : pending_confirmation, confirmed, failed, reversed. |
+| `invoice_status`         | `draft`, `issued`, `cancelled`                            | Énumération invoice status : draft, issued, cancelled.                                  |
 
 ## Référentiel fiscal, obligations et calculs
 
-### tax_regimes
+### Tables
+
+#### tax_regimes
 
 Régimes fiscaux du référentiel. Vide : aucun régime n'est inventé (D-007).
 
@@ -1678,7 +1806,7 @@ Régimes fiscaux du référentiel. Vide : aucun régime n'est inventé (D-007).
 
 - `tax_regimes_code_check` : `CHECK ((code ~ '^[a-z0-9_]+$'::text))`
 
-### organization_regime_assignments
+#### organization_regime_assignments
 
 Régime d'une organisation sur une période, avec la source de l'affectation. Pas de chevauchement.
 
@@ -1708,7 +1836,7 @@ Régime d'une organisation sur une période, avec la source de l'affectation. Pa
 
 - `organization_regime_assignments_regime_idx` : `CREATE INDEX organization_regime_assignments_regime_idx ON public.organization_regime_assignments USING btree (regime_id)`
 
-### tax_obligation_types
+#### tax_obligation_types
 
 Types d'obligation (déclaration, état, renouvellement) et leur fréquence. Vide : à renseigner avec le validateur fiscal.
 
@@ -1730,7 +1858,7 @@ Types d'obligation (déclaration, état, renouvellement) et leur fréquence. Vid
 
 - `tax_obligation_types_code_check` : `CHECK ((code ~ '^[a-z0-9_]+$'::text))`
 
-### tax_rule_sets
+#### tax_rule_sets
 
 Version d'un jeu de règles fiscales : source officielle, validité, validateur. Une version validée est immuable et ne peut chevaucher une autre.
 
@@ -1778,11 +1906,11 @@ Version d'un jeu de règles fiscales : source officielle, validité, validateur.
 
 **Triggers**
 
-- `tax_rule_sets_guard` : BEFORE DELETE OR UPDATE → `tax_rule_set_guard()`
-- `tax_rule_sets_insert_guard` : BEFORE INSERT → `tax_rule_set_insert_guard()`
-- `tax_rule_sets_transition` : BEFORE UPDATE → `enforce_state_transition('tax_rule_set', 'status')`
+- `tax_rule_sets_guard` : BEFORE DELETE OR UPDATE → `tax_rule_set_guard()` — Garde-fou des jeux de règles : immuabilité après validation, règles et tests requis.
+- `tax_rule_sets_insert_guard` : BEFORE INSERT → `tax_rule_set_insert_guard()` — Un jeu de règles naît en brouillon.
+- `tax_rule_sets_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### tax_rules
+#### tax_rules
 
 Règle d'un type d'obligation dans un jeu : applicabilité, formule et échéance sous forme structurée. Aucun code exécutable stocké.
 
@@ -1817,9 +1945,9 @@ Règle d'un type d'obligation dans un jeu : applicabilité, formule et échéanc
 
 **Triggers**
 
-- `tax_rules_lock` : BEFORE INSERT OR DELETE OR UPDATE → `tax_rule_lock()`
+- `tax_rules_lock` : BEFORE INSERT OR DELETE OR UPDATE → `tax_rule_lock()` — Verrouille les règles et cas de test d'un jeu validé.
 
-### tax_rule_test_cases
+#### tax_rule_test_cases
 
 Cas de test d'une règle. Au moins un par règle avant validation.
 
@@ -1847,9 +1975,9 @@ Cas de test d'une règle. Au moins un par règle avant validation.
 
 **Triggers**
 
-- `tax_rule_test_cases_lock` : BEFORE INSERT OR DELETE OR UPDATE → `tax_rule_lock()`
+- `tax_rule_test_cases_lock` : BEFORE INSERT OR DELETE OR UPDATE → `tax_rule_lock()` — Verrouille les règles et cas de test d'un jeu validé.
 
-### organization_obligations
+#### organization_obligations
 
 Obligation applicable à une organisation pour une période, générée depuis une règle. Le statut affiché (retard, échéance proche) est dérivé, voir v_obligations_overview.
 
@@ -1891,9 +2019,9 @@ Obligation applicable à une organisation pour une période, générée depuis u
 
 **Triggers**
 
-- `organization_obligations_guard`
+- `organization_obligations_guard` : BEFORE INSERT OR UPDATE OF rule_id, obligation_type_id → `organization_obligation_guard()` — Une obligation utilise une règle du bon type et du pays de l'organisation.
 
-### tax_calculations
+#### tax_calculations
 
 Estimation fiscale figée : entrées, règle, résultat, explication. Append-only. is_official est calculé par la base.
 
@@ -1946,10 +2074,10 @@ Estimation fiscale figée : entrées, règle, résultat, explication. Append-onl
 
 **Triggers**
 
-- `tax_calculations_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
-- `tax_calculations_guard` : BEFORE INSERT → `tax_calculation_guard()`
+- `tax_calculations_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
+- `tax_calculations_guard` : BEFORE INSERT → `tax_calculation_guard()` — Détermine le caractère officiel d'un calcul et contrôle sa cohérence avec l'obligation, la période et la devise.
 
-### tax_calculation_entries
+#### tax_calculation_entries
 
 Écritures comptables ayant servi à un calcul. Permet de retrouver l'origine de chaque montant.
 
@@ -1975,12 +2103,33 @@ Estimation fiscale figée : entrées, règle, résultat, explication. Append-onl
 
 **Triggers**
 
-- `tax_calculation_entries_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
-- `tax_calculation_entries_guard` : BEFORE INSERT → `tax_calculation_entry_guard()`
+- `tax_calculation_entries_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
+- `tax_calculation_entries_guard` : BEFORE INSERT → `tax_calculation_entry_guard()` — Seules des écritures validées de la période, dans la limite de leur montant de référence, alimentent un calcul.
+
+### Fonctions
+
+| Nom                             | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)                      | Description                                                                                                      |
+| ------------------------------- | --------- | --------- | ------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `organization_obligation_guard` | `—`       | `trigger` | Non (trigger)       | `organization_obligations_guard`             | Une obligation utilise une règle du bon type et du pays de l'organisation.                                       |
+| `tax_calculation_entry_guard`   | `—`       | `trigger` | Non (trigger)       | `tax_calculation_entries_guard`              | Seules des écritures validées de la période, dans la limite de leur montant de référence, alimentent un calcul.  |
+| `tax_calculation_guard`         | `—`       | `trigger` | Non (trigger)       | `tax_calculations_guard`                     | Détermine le caractère officiel d'un calcul et contrôle sa cohérence avec l'obligation, la période et la devise. |
+| `tax_rule_lock`                 | `—`       | `trigger` | Non (trigger)       | `tax_rule_test_cases_lock`, `tax_rules_lock` | Verrouille les règles et cas de test d'un jeu validé.                                                            |
+| `tax_rule_set_guard`            | `—`       | `trigger` | Non (trigger)       | `tax_rule_sets_guard`                        | Garde-fou des jeux de règles : immuabilité après validation, règles et tests requis.                             |
+| `tax_rule_set_insert_guard`     | `—`       | `trigger` | Non (trigger)       | `tax_rule_sets_insert_guard`                 | Un jeu de règles naît en brouillon.                                                                              |
+
+### Types (énumérations)
+
+| Type                | Valeurs                                          | Description                                                             |
+| ------------------- | ------------------------------------------------ | ----------------------------------------------------------------------- |
+| `obligation_status` | `open`, `completed`, `waived`                    | Énumération obligation status : open, completed, waived.                |
+| `rule_set_status`   | `draft`, `in_validation`, `validated`, `retired` | Énumération rule set status : draft, in_validation, validated, retired. |
+| `tax_frequency`     | `monthly`, `quarterly`, `annual`, `one_off`      | Énumération tax frequency : monthly, quarterly, annual, one_off.        |
 
 ## Dossiers de déclaration
 
-### declaration_cases
+### Tables
+
+#### declaration_cases
 
 Dossier de déclaration (UC-05, UC-06). status est un statut interne ; la confirmation officielle est portée par external_reference, external_confirmed_at et confirmation_source.
 
@@ -2061,14 +2210,14 @@ Dossier de déclaration (UC-05, UC-06). status est un statut interne ; la confir
 
 **Triggers**
 
-- `declaration_cases_guard` : BEFORE INSERT OR UPDATE → `declaration_case_guard()`
-- `declaration_cases_history` : AFTER INSERT OR UPDATE → `declaration_case_history()`
-- `declaration_cases_publish_event`
-- `declaration_cases_row_version` : BEFORE UPDATE → `bump_row_version()`
-- `declaration_cases_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
-- `declaration_cases_transition` : BEFORE UPDATE → `enforce_state_transition('declaration_case', 'status')`
+- `declaration_cases_guard` : BEFORE INSERT OR UPDATE → `declaration_case_guard()` — Garde-fou des déclarations : preuves, revue, rectifications, intégration confirmée, contenu figé.
+- `declaration_cases_history` : AFTER INSERT OR UPDATE → `declaration_case_history()` — Historise chaque changement de statut d'une déclaration et clôt l'obligation à l'acceptation.
+- `declaration_cases_publish_event` : AFTER UPDATE OF status → `publish_declaration_event()` — Publie les changements de statut et l'acceptation d'une déclaration.
+- `declaration_cases_row_version` : BEFORE UPDATE → `bump_row_version()` — Incrémente la version de ligne à chaque modification pour la détection de conflit hors connexion.
+- `declaration_cases_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+- `declaration_cases_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### declaration_events
+#### declaration_events
 
 Historique des transitions et des échanges d'un dossier. Alimenté par trigger pour les changements de statut. Append-only.
 
@@ -2108,9 +2257,9 @@ Historique des transitions et des échanges d'un dossier. Alimenté par trigger 
 
 **Triggers**
 
-- `declaration_events_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
+- `declaration_events_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
 
-### declaration_review_flags
+#### declaration_review_flags
 
 Alertes levées quand une écriture utilisée dans une déclaration déjà envoyée est corrigée ou annulée. Résolues par une déclaration rectificative ou une note.
 
@@ -2149,9 +2298,29 @@ Alertes levées quand une écriture utilisée dans une déclaration déjà envoy
 - `declaration_review_flags_entry_idx` : `CREATE INDEX declaration_review_flags_entry_idx ON public.declaration_review_flags USING btree (accounting_entry_id)`
 - `declaration_review_flags_open_idx` : `CREATE INDEX declaration_review_flags_open_idx ON public.declaration_review_flags USING btree (organization_id, detected_at DESC) WHERE (resolved_at IS NULL)`
 
+### Fonctions
+
+| Nom                         | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)           | Description                                                                                       |
+| --------------------------- | --------- | --------- | ------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `declaration_case_guard`    | `—`       | `trigger` | Non (trigger)       | `declaration_cases_guard`         | Garde-fou des déclarations : preuves, revue, rectifications, intégration confirmée, contenu figé. |
+| `declaration_case_history`  | `—`       | `trigger` | Non (trigger)       | `declaration_cases_history`       | Historise chaque changement de statut d'une déclaration et clôt l'obligation à l'acceptation.     |
+| `publish_declaration_event` | `—`       | `trigger` | Non (trigger)       | `declaration_cases_publish_event` | Publie les changements de statut et l'acceptation d'une déclaration.                              |
+
+### Types (énumérations)
+
+| Type                     | Valeurs                                                                                                                  | Description                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `confirmation_source`    | `integration`, `manual_proof`                                                                                            | Énumération confirmation source : integration, manual_proof.                                                                           |
+| `declaration_event_type` | `status_change`, `submission_request`, `submission_response`, `review`, `note`                                           | Énumération declaration event type : status_change, submission_request, submission_response, review, note.                             |
+| `declaration_kind`       | `original`, `amending`                                                                                                   | Énumération declaration kind : original, amending.                                                                                     |
+| `declaration_status`     | `draft`, `prepared`, `awaiting_review`, `ready`, `submitting`, `submitted`, `accepted`, `rejected`, `error`, `cancelled` | Énumération declaration status : draft, prepared, awaiting_review, ready, submitting, submitted, accepted, rejected, error, cancelled. |
+| `submission_mode`        | `integration`, `manual`                                                                                                  | Énumération submission mode : integration, manual.                                                                                     |
+
 ## Paiements et reçus
 
-### payment_providers
+### Tables
+
+#### payment_providers
 
 Prestataires de paiement. Un prestataire réel exige une connexion d'intégration ; le prestataire sandbox est signalé et ses reçus aussi.
 
@@ -2178,7 +2347,7 @@ Prestataires de paiement. Un prestataire réel exige une connexion d'intégratio
 - `payment_providers_enabled_needs_provider` : `CHECK (((NOT is_enabled) OR (kind = 'sandbox'::provider_kind) OR (integration_provider_id IS NOT NULL)))`
 - `payment_providers_sandbox_flag` : `CHECK (((kind = 'sandbox'::provider_kind) = is_sandbox))`
 
-### payment_attempts
+#### payment_attempts
 
 Tentative de paiement (UC-07). Statut interne ; succeeded exige un événement vérifié du prestataire. Identité et montant immuables.
 
@@ -2235,11 +2404,11 @@ Tentative de paiement (UC-07). Statut interne ; succeeded exige un événement v
 
 **Triggers**
 
-- `payment_attempts_guard` : BEFORE INSERT OR UPDATE → `payment_attempt_guard()`
-- `payment_attempts_publish_event`
-- `payment_attempts_transition` : BEFORE UPDATE → `enforce_state_transition('payment_attempt', 'status')`
+- `payment_attempts_guard` : BEFORE INSERT OR UPDATE → `payment_attempt_guard()` — Garde-fou des tentatives de paiement : prestataire actif, devise et pays pris en charge, preuve vérifiée avant succès.
+- `payment_attempts_publish_event` : AFTER UPDATE OF status → `publish_payment_event()` — Publie le succès ou l'échec d'un paiement.
+- `payment_attempts_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### payment_events
+#### payment_events
 
 Callbacks et interrogations du prestataire. Identifiant d'événement unique : un callback rejoué est ignoré. Seul le résultat de traitement est modifiable.
 
@@ -2278,9 +2447,9 @@ Callbacks et interrogations du prestataire. Identifiant d'événement unique : u
 
 **Triggers**
 
-- `payment_events_guard` : BEFORE INSERT OR DELETE OR UPDATE → `payment_event_guard()`
+- `payment_events_guard` : BEFORE INSERT OR DELETE OR UPDATE → `payment_event_guard()` — Garde-fou des événements de paiement : prestataire cohérent, contenu immuable.
 
-### payment_receipts
+#### payment_receipts
 
 Reçu d'un paiement confirmé. Append-only. is_sandbox reprend le statut du prestataire.
 
@@ -2314,12 +2483,32 @@ Reçu d'un paiement confirmé. Append-only. is_sandbox reprend le statut du pres
 
 **Triggers**
 
-- `payment_receipts_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
-- `payment_receipts_guard` : BEFORE INSERT → `payment_receipt_guard()`
+- `payment_receipts_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
+- `payment_receipts_guard` : BEFORE INSERT → `payment_receipt_guard()` — Un reçu n'existe que pour un paiement réussi, au même montant, avec le bon drapeau de test.
+
+### Fonctions
+
+| Nom                     | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)          | Description                                                                                                            |
+| ----------------------- | --------- | --------- | ------------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `payment_attempt_guard` | `—`       | `trigger` | Non (trigger)       | `payment_attempts_guard`         | Garde-fou des tentatives de paiement : prestataire actif, devise et pays pris en charge, preuve vérifiée avant succès. |
+| `payment_event_guard`   | `—`       | `trigger` | Non (trigger)       | `payment_events_guard`           | Garde-fou des événements de paiement : prestataire cohérent, contenu immuable.                                         |
+| `payment_receipt_guard` | `—`       | `trigger` | Non (trigger)       | `payment_receipts_guard`         | Un reçu n'existe que pour un paiement réussi, au même montant, avec le bon drapeau de test.                            |
+| `publish_payment_event` | `—`       | `trigger` | Non (trigger)       | `payment_attempts_publish_event` | Publie le succès ou l'échec d'un paiement.                                                                             |
+
+### Types (énumérations)
+
+| Type              | Valeurs                                                            | Description                                                                          |
+| ----------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------ |
+| `payment_method`  | `cash`, `bank_transfer`, `mobile_money`, `other`                   | Énumération payment method : cash, bank_transfer, mobile_money, other.               |
+| `payment_purpose` | `tax_obligation`, `invoice_collection`                             | Énumération payment purpose : tax_obligation, invoice_collection.                    |
+| `payment_status`  | `created`, `pending`, `succeeded`, `failed`, `expired`, `refunded` | Énumération payment status : created, pending, succeeded, failed, expired, refunded. |
+| `provider_kind`   | `mobile_money`, `bank`, `card`, `sandbox`                          | Énumération provider kind : mobile_money, bank, card, sandbox.                       |
 
 ## Plan comptable et partie double
 
-### account_plans
+### Tables
+
+#### account_plans
 
 Plans comptables (par exemple le référentiel OHADA). Un plan n'est utilisable qu'une fois validé par une seconde personne avec sa source. Aucun compte n'est chargé : contenu à confirmer avec un expert-comptable.
 
@@ -2357,9 +2546,9 @@ Plans comptables (par exemple le référentiel OHADA). Un plan n'est utilisable 
 
 **Triggers**
 
-- `account_plans_transition` : BEFORE UPDATE → `enforce_state_transition('account_plan', 'status')`
+- `account_plans_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### ledger_accounts
+#### ledger_accounts
 
 Comptes d'un plan comptable ou comptes propres à une organisation. Le numéro commence par la classe du compte. Immuables une fois le plan validé.
 
@@ -2372,7 +2561,7 @@ Comptes d'un plan comptable ou comptes propres à une organisation. Le numéro c
 | `label`           | text                | non  |                     |                                                                   | Technique   | Libellé affiché.                                                                  |
 | `class`           | smallint            | non  |                     |                                                                   | Technique   | Classe du compte, premier chiffre du numéro.                                      |
 | `kind`            | ledger_account_kind | non  |                     |                                                                   | Technique   | Catégorie de l'objet. Valeurs : asset, liability, equity, income, expense, other. |
-| `parent_id`       | uuid                | oui  |                     | FK → ledger_accounts.id                                           | Technique   | Compte parent dans la hiérarchie du plan.                                         |
+| `parent_id`       | uuid                | oui  |                     | FK → ledger_accounts.id                                           | Technique   | Compte parent dans la hiérarchie du plan comptable.                               |
 | `is_postable`     | boolean             | non  | `true`              |                                                                   | Technique   | Vrai si le compte accepte des écritures. Faux pour un compte de regroupement.     |
 | `is_active`       | boolean             | non  | `true`              |                                                                   | Technique   | Vrai si l'élément est utilisable.                                                 |
 
@@ -2400,21 +2589,21 @@ Comptes d'un plan comptable ou comptes propres à une organisation. Le numéro c
 
 **Triggers**
 
-- `ledger_accounts_guard` : BEFORE INSERT OR DELETE OR UPDATE → `ledger_account_guard()`
+- `ledger_accounts_guard` : BEFORE INSERT OR DELETE OR UPDATE → `ledger_account_guard()` — Comptes d'un plan validé immuables ; parent dans le même plan.
 
-### accounting_category_accounts
+#### accounting_category_accounts
 
-Correspondance entre une catégorie de recette ou de dépense et un compte du plan comptable, pour produire les écritures de journal.
+Correspondance entre une catégorie de recette ou de dépense (système ou locale) et un compte du plan comptable d'une organisation, pour produire les écritures de journal.
 
-| Colonne             | Type | Null | Défaut | Clés                                                                | Sensibilité | Description                                                                    |
-| ------------------- | ---- | ---- | ------ | ------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------ |
-| `organization_id`   | uuid | non  |        | FK → accounting_categories.organization_id<br>FK → organizations.id | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations. |
-| `category_id`       | uuid | non  |        | FK → accounting_categories.id<br>PK                                 | Technique   | Référence vers accounting_categories(id).                                      |
-| `ledger_account_id` | uuid | non  |        | FK → ledger_accounts.id                                             | Technique   | Compte du plan comptable.                                                      |
+| Colonne             | Type | Null | Défaut | Clés                                | Sensibilité | Description                                                       |
+| ------------------- | ---- | ---- | ------ | ----------------------------------- | ----------- | ----------------------------------------------------------------- |
+| `organization_id`   | uuid | non  |        | PK<br>FK → organizations.id         | Technique   | Organisation propriétaire de la correspondance.                   |
+| `category_id`       | uuid | non  |        | PK<br>FK → accounting_categories.id | Technique   | Catégorie de recette ou de dépense rattachée au compte comptable. |
+| `ledger_account_id` | uuid | non  |        | FK → ledger_accounts.id             | Technique   | Compte du plan comptable.                                         |
 
 **Clés étrangères**
 
-- `accounting_category_accounts_category_id_organization_id_fkey` : (category_id, organization_id) → accounting_categories(id, organization_id), suppression : NO ACTION
+- `accounting_category_accounts_category_id_fkey` : (category_id) → accounting_categories(id), suppression : NO ACTION
 - `accounting_category_accounts_ledger_account_id_fkey` : (ledger_account_id) → ledger_accounts(id), suppression : NO ACTION
 - `accounting_category_accounts_organization_id_fkey` : (organization_id) → organizations(id), suppression : NO ACTION
 
@@ -2422,7 +2611,11 @@ Correspondance entre une catégorie de recette ou de dépense et un compte du pl
 
 - `accounting_category_accounts_account_idx` : `CREATE INDEX accounting_category_accounts_account_idx ON public.accounting_category_accounts USING btree (ledger_account_id)`
 
-### journals
+**Triggers**
+
+- `accounting_category_accounts_scope_guard` : BEFORE INSERT OR UPDATE OF category_id, organization_id → `accounting_category_account_scope_guard()` — Une catégorie locale doit appartenir à l'organisation; une catégorie système peut être configurée séparément pour chaque organisation.
+
+#### journals
 
 Journaux comptables d'une organisation (ventes, achats, banque, caisse, opérations diverses...).
 
@@ -2448,7 +2641,7 @@ Journaux comptables d'une organisation (ventes, achats, banque, caisse, opérati
 
 - `journals_code_check` : `CHECK ((code ~ '^[A-Z0-9_]{2,10}$'::text))`
 
-### journal_entries
+#### journal_entries
 
 Écritures de journal en partie double. Brouillon, puis comptabilisée, puis éventuellement extournée. Immuable après comptabilisation.
 
@@ -2500,11 +2693,11 @@ Journaux comptables d'une organisation (ventes, achats, banque, caisse, opérati
 
 **Triggers**
 
-- `journal_entries_guard` : BEFORE INSERT OR DELETE OR UPDATE → `journal_entry_guard()`
-- `journal_entries_publish_event`
-- `journal_entries_transition` : BEFORE UPDATE → `enforce_state_transition('journal_entry', 'status')`
+- `journal_entries_guard` : BEFORE INSERT OR DELETE OR UPDATE → `journal_entry_guard()` — Comptabilisation : équilibre, comptes autorisés, période et exercice ouverts. Extourne cohérente. Immuabilité.
+- `journal_entries_publish_event` : AFTER UPDATE OF status → `publish_journal_event()` — Publie la comptabilisation d'une écriture de journal.
+- `journal_entries_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### journal_lines
+#### journal_lines
 
 Lignes débit ou crédit d'une écriture de journal, avec devise d'origine facultative. La comptabilisation exige l'équilibre.
 
@@ -2551,11 +2744,30 @@ Lignes débit ou crédit d'une écriture de journal, avec devise d'origine facul
 
 **Triggers**
 
-- `journal_lines_guard` : BEFORE INSERT OR DELETE OR UPDATE → `journal_line_guard()`
+- `journal_lines_guard` : BEFORE INSERT OR DELETE OR UPDATE → `journal_line_guard()` — Interdit de modifier les lignes d'une écriture comptabilisée.
+
+### Fonctions
+
+| Nom                     | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)         | Description                                                                                                    |
+| ----------------------- | --------- | --------- | ------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `journal_entry_guard`   | `—`       | `trigger` | Non (trigger)       | `journal_entries_guard`         | Comptabilisation : équilibre, comptes autorisés, période et exercice ouverts. Extourne cohérente. Immuabilité. |
+| `journal_line_guard`    | `—`       | `trigger` | Non (trigger)       | `journal_lines_guard`           | Interdit de modifier les lignes d'une écriture comptabilisée.                                                  |
+| `ledger_account_guard`  | `—`       | `trigger` | Non (trigger)       | `ledger_accounts_guard`         | Comptes d'un plan validé immuables ; parent dans le même plan.                                                 |
+| `publish_journal_event` | `—`       | `trigger` | Non (trigger)       | `journal_entries_publish_event` | Publie la comptabilisation d'une écriture de journal.                                                          |
+
+### Types (énumérations)
+
+| Type                   | Valeurs                                                                               | Description                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `journal_entry_status` | `draft`, `posted`, `reversed`                                                         | Énumération journal entry status : draft, posted, reversed.                                       |
+| `journal_kind`         | `sales`, `purchases`, `bank`, `cash`, `mobile_money`, `general`, `opening`, `closing` | Énumération journal kind : sales, purchases, bank, cash, mobile_money, general, opening, closing. |
+| `ledger_account_kind`  | `asset`, `liability`, `equity`, `income`, `expense`, `other`                          | Énumération ledger account kind : asset, liability, equity, income, expense, other.               |
 
 ## Trésorerie et imports
 
-### financial_accounts
+### Tables
+
+#### financial_accounts
 
 Comptes de trésorerie d'une organisation : caisse, banque, compte de monnaie mobile. Seuls les derniers chiffres de la référence sont conservés.
 
@@ -2590,7 +2802,7 @@ Comptes de trésorerie d'une organisation : caisse, banque, compte de monnaie mo
 - `financial_accounts_masked_reference_check` : `CHECK (((masked_reference IS NULL) OR (char_length(masked_reference) <= 12)))`
 - `financial_accounts_name_check` : `CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 120)))`
 
-### account_transactions
+#### account_transactions
 
 Mouvements d'un compte de trésorerie (saisis, importés ou reçus d'une API), rapprochables d'une écriture comptable validée.
 
@@ -2637,9 +2849,9 @@ Mouvements d'un compte de trésorerie (saisis, importés ou reçus d'une API), r
 
 **Triggers**
 
-- `account_transactions_guard`
+- `account_transactions_guard` : BEFORE INSERT OR UPDATE OF financial_account_id, occurred_on, amount, currency, accounting_entry_id → `account_transaction_guard()` — Un mouvement respecte la devise et la date d'ouverture du compte, et reflète l'écriture rapprochée.
 
-### import_batches
+#### import_batches
 
 Lots d'import (relevé, écritures, tiers, factures) avec compteurs d'acceptation, de rejet et de doublons.
 
@@ -2689,9 +2901,9 @@ Lots d'import (relevé, écritures, tiers, factures) avec compteurs d'acceptatio
 
 **Triggers**
 
-- `import_batches_transition` : BEFORE UPDATE → `enforce_state_transition('import_batch', 'status')`
+- `import_batches_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### import_rows
+#### import_rows
 
 Lignes d'un lot d'import avec leur statut, l'empreinte de dédoublonnage, l'erreur éventuelle et l'objet créé.
 
@@ -2729,9 +2941,28 @@ Lignes d'un lot d'import avec leur statut, l'empreinte de dédoublonnage, l'erre
 - `import_rows_fingerprint_idx` : `CREATE INDEX import_rows_fingerprint_idx ON public.import_rows USING btree (organization_id, fingerprint) WHERE (fingerprint IS NOT NULL)`
 - `import_rows_status_idx` : `CREATE INDEX import_rows_status_idx ON public.import_rows USING btree (batch_id, status)`
 
+### Fonctions
+
+| Nom                         | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)      | Description                                                                                         |
+| --------------------------- | --------- | --------- | ------------------- | ---------------------------- | --------------------------------------------------------------------------------------------------- |
+| `account_transaction_guard` | `—`       | `trigger` | Non (trigger)       | `account_transactions_guard` | Un mouvement respecte la devise et la date d'ouverture du compte, et reflète l'écriture rapprochée. |
+
+### Types (énumérations)
+
+| Type                       | Valeurs                                                       | Description                                                                      |
+| -------------------------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `financial_account_kind`   | `cash`, `bank`, `mobile_money`, `other`                       | Énumération financial account kind : cash, bank, mobile_money, other.            |
+| `import_kind`              | `bank_statement`, `accounting_entries`, `parties`, `invoices` | Énumération import kind : bank_statement, accounting_entries, parties, invoices. |
+| `import_row_status`        | `accepted`, `rejected`, `duplicate`                           | Énumération import row status : accepted, rejected, duplicate.                   |
+| `import_status`            | `uploaded`, `validated`, `applied`, `failed`, `cancelled`     | Énumération import status : uploaded, validated, applied, failed, cancelled.     |
+| `transaction_match_status` | `unmatched`, `matched`, `ignored`                             | Énumération transaction match status : unmatched, matched, ignored.              |
+| `transaction_source`       | `manual`, `import`, `api`, `provider`                         | Énumération transaction source : manual, import, api, provider.                  |
+
 ## Personnel et paie
 
-### employees
+### Tables
+
+#### employees
 
 Registre du personnel d'une organisation. Données personnelles.
 
@@ -2761,7 +2992,7 @@ Registre du personnel d'une organisation. Données personnelles.
 - `employees_employee_number_check` : `CHECK ((employee_number ~ '^[A-Za-z0-9._-]{1,30}$'::text))`
 - `employees_full_name_check` : `CHECK (((char_length(btrim(full_name)) >= 2) AND (char_length(btrim(full_name)) <= 200)))`
 
-### payroll_runs
+#### payroll_runs
 
 Paies d'une période. Le total et le nombre de salariés doivent correspondre aux lignes pour finaliser. Immuable une fois finalisée.
 
@@ -2806,11 +3037,11 @@ Paies d'une période. Le total et le nombre de salariés doivent correspondre au
 
 **Triggers**
 
-- `payroll_runs_guard` : BEFORE INSERT OR DELETE OR UPDATE → `payroll_run_guard()`
-- `payroll_runs_publish_event`
-- `payroll_runs_transition` : BEFORE UPDATE → `enforce_state_transition('payroll_run', 'status')`
+- `payroll_runs_guard` : BEFORE INSERT OR DELETE OR UPDATE → `payroll_run_guard()` — Paie : naissance en brouillon, totaux cohérents pour finaliser, immuabilité.
+- `payroll_runs_publish_event` : AFTER UPDATE OF status → `publish_payroll_event()` — Publie la finalisation d'une paie.
+- `payroll_runs_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### payroll_lines
+#### payroll_lines
 
 Ligne de paie d'un salarié : brut, retenues et net. Les montants sont calculés par le moteur de règles validées, la base ne fait que les garder cohérents.
 
@@ -2848,11 +3079,340 @@ Ligne de paie d'un salarié : brut, retenues et net. Les montants sont calculés
 
 **Triggers**
 
-- `payroll_lines_guard` : BEFORE INSERT OR DELETE OR UPDATE → `payroll_line_guard()`
+- `payroll_lines_guard` : BEFORE INSERT OR DELETE OR UPDATE → `payroll_line_guard()` — Une ligne de paie concerne un salarié présent sur la période et une paie en brouillon.
+
+### Fonctions
+
+| Nom                     | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)      | Description                                                                            |
+| ----------------------- | --------- | --------- | ------------------- | ---------------------------- | -------------------------------------------------------------------------------------- |
+| `payroll_line_guard`    | `—`       | `trigger` | Non (trigger)       | `payroll_lines_guard`        | Une ligne de paie concerne un salarié présent sur la période et une paie en brouillon. |
+| `payroll_run_guard`     | `—`       | `trigger` | Non (trigger)       | `payroll_runs_guard`         | Paie : naissance en brouillon, totaux cohérents pour finaliser, immuabilité.           |
+| `publish_payroll_event` | `—`       | `trigger` | Non (trigger)       | `payroll_runs_publish_event` | Publie la finalisation d'une paie.                                                     |
+
+### Types (énumérations)
+
+| Type                 | Valeurs                           | Description                                                   |
+| -------------------- | --------------------------------- | ------------------------------------------------------------- |
+| `payroll_run_status` | `draft`, `finalized`, `cancelled` | Énumération payroll run status : draft, finalized, cancelled. |
+
+## Marketplace : catégories, produits, attributs et vitrine publique
+
+### Tables
+
+#### product_types
+
+Référentiel global des types de produits (t-shirt, téléphone, légume...) avec indices d'attributs par défaut pour le frontend.
+
+| Colonne      | Type               | Null | Défaut  | Clés | Sensibilité | Description                                                                                                                                                                                     |
+| ------------ | ------------------ | ---- | ------- | ---- | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `code`       | text               | non  |         | PK   | Technique   | Code court stable, utilisé dans les échanges et la configuration.                                                                                                                               |
+| `label`      | text               | non  |         |      | Technique   | Libellé affiché.                                                                                                                                                                                |
+| `scope`      | product_type_scope | non  |         |      | Technique   | Portée métier du type de produit (mode, électronique, alimentaire, cosmétique, service, digital, autre). Valeurs : fashion, footwear, electronics, food, home, beauty, service, digital, other. |
+| `icon_name`  | text               | oui  |         |      | Technique   | Nom de l'icône (référence à une bibliothèque d'icônes côté frontend).                                                                                                                           |
+| `is_active`  | boolean            | non  | `true`  |      | Technique   | Vrai si l'élément est utilisable.                                                                                                                                                               |
+| `sort_order` | smallint           | non  | `0`     |      | Technique   | Ordre d'affichage au sein d'une liste (petites valeurs d'abord).                                                                                                                                |
+| `created_at` | timestamptz        | non  | `now()` |      | Technique   | Date et heure de création.                                                                                                                                                                      |
+
+**Contraintes de validité**
+
+- `product_types_code_check` : `CHECK ((code ~ '^[a-z][a-z0-9_]{1,40}$'::text))`
+- `product_types_icon_name_check` : `CHECK (((icon_name IS NULL) OR (char_length(icon_name) <= 60)))`
+- `product_types_label_check` : `CHECK (((char_length(btrim(label)) >= 1) AND (char_length(btrim(label)) <= 60)))`
+
+**Index**
+
+- `product_types_scope_idx` : `CREATE INDEX product_types_scope_idx ON public.product_types USING btree (scope) WHERE is_active`
+
+#### product_categories
+
+Référentiel hiérarchique global, administré par la plateforme. Une organisation n'utilise que les catégories présentes dans `organization_product_categories`.
+
+| Colonne       | Type        | Null | Défaut              | Clés                       | Sensibilité | Description                                                                      |
+| ------------- | ----------- | ---- | ------------------- | -------------------------- | ----------- | -------------------------------------------------------------------------------- |
+| `id`          | uuid        | non  | `gen_random_uuid()` | PK                         | Technique   | Identifiant stable de la catégorie globale.                                      |
+| `parent_id`   | uuid        | oui  |                     | FK → product_categories.id | Technique   | Catégorie parente dans le référentiel global.                                    |
+| `code`        | text        | non  |                     |                            | Technique   | Code stable; une organisation ne peut sélectionner deux catégories du même code. |
+| `name`        | text        | non  |                     |                            | Technique   | Nom ou libellé.                                                                  |
+| `description` | text        | oui  |                     |                            | Technique   | Texte descriptif.                                                                |
+| `image_url`   | text        | oui  |                     |                            | Technique   | URL HTTPS de l'image de couverture de la catégorie.                              |
+| `icon_name`   | text        | oui  |                     |                            | Technique   | Nom de l'icône (référence à une bibliothèque d'icônes côté frontend).            |
+| `sort_order`  | smallint    | non  | `0`                 |                            | Technique   | Ordre d'affichage au sein d'une liste (petites valeurs d'abord).                 |
+| `is_active`   | boolean     | non  | `true`              |                            | Technique   | Vrai si l'élément est sélectionnable et utilisable.                              |
+| `created_at`  | timestamptz | non  | `now()`             |                            | Technique   | Date et heure de création.                                                       |
+| `updated_at`  | timestamptz | non  | `now()`             |                            | Technique   | Date et heure de la dernière modification.                                       |
+
+**Clés étrangères**
+
+- `product_categories_parent_id_fkey` : (parent_id) → product_categories(id), suppression : NO ACTION
+
+**Contraintes de validité**
+
+- `product_categories_code_check` : `CHECK ((code ~ '^[a-z0-9_]{1,40}$'::text))`
+- `product_categories_description_check` : `CHECK (((description IS NULL) OR (char_length(description) <= 2000)))`
+- `product_categories_icon_name_check` : `CHECK (((icon_name IS NULL) OR (char_length(icon_name) <= 60)))`
+- `product_categories_image_url_check` : `CHECK (((image_url IS NULL) OR (image_url ~ '^https://'::text)))`
+- `product_categories_name_check` : `CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 100)))`
+- `product_categories_no_self_parent` : `CHECK (((parent_id IS NULL) OR (parent_id <> id)))`
+
+**Index**
+
+- `product_categories_active_sort_idx` : `CREATE INDEX product_categories_active_sort_idx ON public.product_categories USING btree (sort_order, name, id) WHERE is_active`
+- `product_categories_parent_idx` : `CREATE INDEX product_categories_parent_idx ON public.product_categories USING btree (parent_id) WHERE (parent_id IS NOT NULL)`
+
+**Triggers**
+
+- `product_categories_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+- `product_categories_shared_identity_guard` : empêche de modifier le code; vérifie la sélection du nouveau parent par les organisations concernées.
+
+#### organization_product_categories
+
+Association entre une organisation et les catégories globales qu'elle autorise dans son catalogue. Les lignes historiques sont rétroactivement créées lors de la migration de portée.
+
+| Colonne           | Type        | Null | Défaut  | Clés                              | Sensibilité | Description                                                     |
+| ----------------- | ----------- | ---- | ------- | --------------------------------- | ----------- | --------------------------------------------------------------- |
+| `organization_id` | uuid        | non  |         | PK<br>FK → organizations.id       | Technique   | Organisation qui a sélectionné la catégorie.                    |
+| `category_id`     | uuid        | non  |         | PK<br>FK → product_categories.id  | Technique   | Catégorie globale sélectionnée.                                 |
+| `selected_by`     | uuid        | oui  |         | FK → users.id, ON DELETE SET NULL | Technique   | Utilisateur ayant effectué la sélection, NULL pour le backfill. |
+| `created_at`      | timestamptz | non  | `now()` |                                   | Technique   | Date de sélection ou de reprise des données historiques.        |
+
+**Contraintes et index**
+
+- `organization_product_categories_pkey` : clé primaire `(organization_id, category_id)`
+- `organization_product_categories_category_idx` : index `(category_id, organization_id)`
+- Le trigger `organization_product_categories_selection_guard` exige une catégorie active, le parent déjà sélectionné et un code unique dans la sélection de l'organisation.
+- Le trigger `organization_product_categories_parent_selection_guard` empêche le retrait d'un parent tant que des enfants restent sélectionnés.
+
+#### product_attribute_definitions
+
+Définitions d'attributs par organisation (couleur, taille, matière, etc.) — chaque organisation peut définir ses propres axes d'attributs.
+
+| Colonne           | Type                         | Null | Défaut              | Clés                                                                                  | Sensibilité | Description                                                                                                                                                          |
+| ----------------- | ---------------------------- | ---- | ------------------- | ------------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | uuid                         | non  | `gen_random_uuid()` | PK<br>UNIQUE(id, organization_id)                                                     | Technique   | Identifiant unique de la ligne.                                                                                                                                      |
+| `organization_id` | uuid                         | non  |                     | FK → organizations.id<br>UNIQUE(id, organization_id)<br>UNIQUE(organization_id, code) | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                                                                                       |
+| `code`            | text                         | non  |                     | UNIQUE(organization_id, code)                                                         | Technique   | Code court stable, utilisé dans les échanges et la configuration.                                                                                                    |
+| `name`            | text                         | non  |                     |                                                                                       | Technique   | Nom ou libellé.                                                                                                                                                      |
+| `value_type`      | product_attribute_value_type | non  |                     |                                                                                       | Technique   | Type de valeur : texte, nombre, couleur (hex #RRGGBB), sélection unique, sélection multiple ou booléen. Valeurs : text, number, color, select, multiselect, boolean. |
+| `possible_values` | jsonb                        | oui  |                     |                                                                                       | Technique   | Valeurs possibles pour les types select et multiselect.                                                                                                              |
+| `is_required`     | boolean                      | non  | `false`             |                                                                                       | Technique   | Indique si required.                                                                                                                                                 |
+| `sort_order`      | smallint                     | non  | `0`                 |                                                                                       | Technique   | Ordre d'affichage au sein d'une liste (petites valeurs d'abord).                                                                                                     |
+| `is_active`       | boolean                      | non  | `true`              |                                                                                       | Technique   | Vrai si l'élément est utilisable.                                                                                                                                    |
+| `created_at`      | timestamptz                  | non  | `now()`             |                                                                                       | Technique   | Date et heure de création.                                                                                                                                           |
+| `updated_at`      | timestamptz                  | non  | `now()`             |                                                                                       | Technique   | Date et heure de la dernière modification.                                                                                                                           |
+
+**Clés étrangères**
+
+- `product_attribute_definitions_organization_id_fkey` : (organization_id) → organizations(id), suppression : NO ACTION
+
+**Unicité composite**
+
+- `product_attribute_definitions_id_organization_id_key` : (id, organization_id)
+- `product_attribute_definitions_organization_id_code_key` : (organization_id, code)
+
+**Contraintes de validité**
+
+- `product_attribute_definitions_code_check` : `CHECK ((code ~ '^[a-z][a-z0-9_]{1,40}$'::text))`
+- `product_attribute_definitions_name_check` : `CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 60)))`
+- `product_attribute_definitions_possible_values_check` : `CHECK (((possible_values IS NULL) OR ((jsonb_typeof(possible_values) = 'array'::text) AND (jsonb_array_length(possible_values) > 0))))`
+- `product_attribute_no_values_for_scalar` : `CHECK (((value_type = ANY (ARRAY['select'::product_attribute_value_type, 'multiselect'::product_attribute_value_type])) OR (possible_values IS NULL)))`
+- `product_attribute_select_needs_values` : `CHECK (((value_type <> ALL (ARRAY['select'::product_attribute_value_type, 'multiselect'::product_attribute_value_type])) OR (possible_values IS NOT NULL)))`
+
+**Index**
+
+- `product_attribute_definitions_org_idx` : `CREATE INDEX product_attribute_definitions_org_idx ON public.product_attribute_definitions USING btree (organization_id) WHERE is_active`
+
+**Triggers**
+
+- `product_attribute_definitions_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+
+#### catalog_items
+
+Catalogue des produits et services d'une organisation, repris dans les lignes de facture.
+
+| Colonne                    | Type              | Null | Défaut              | Clés                                                                         | Sensibilité | Description                                                                                                                                |
+| -------------------------- | ----------------- | ---- | ------------------- | ---------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`                       | uuid              | non  | `gen_random_uuid()` | PK<br>UNIQUE(id, organization_id)                                            | Technique   | Identifiant unique de la ligne.                                                                                                            |
+| `organization_id`          | uuid              | non  |                     | FK → organizations.id<br>UNIQUE(id, organization_id)                         | Technique   | Organisation propriétaire de l'article; la catégorie est validée via la sélection de cette organisation.                                   |
+| `kind`                     | catalog_item_kind | non  |                     |                                                                              | Technique   | Catégorie de l'objet. Valeurs : product, service.                                                                                          |
+| `sku`                      | text              | oui  |                     |                                                                              | Technique   | Référence de l'article, unique par organisation.                                                                                           |
+| `sku_normalized`           | text              | oui  | `upper(btrim(sku))` |                                                                              | Technique   | SKU normalisé (majuscules, espaces retirés) — généré automatiquement pour l'unicité insensible à la casse.                                 |
+| `name`                     | text              | non  |                     |                                                                              | Technique   | Nom ou libellé.                                                                                                                            |
+| `slug`                     | text              | oui  |                     |                                                                              | Technique   | Identifiant URL-safe unique par organisation, pour la page marketplace de l'article.                                                       |
+| `description`              | text              | oui  |                     |                                                                              | Technique   | Texte descriptif.                                                                                                                          |
+| `unit`                     | text              | oui  |                     |                                                                              | Technique   | Unité de vente.                                                                                                                            |
+| `unit_price`               | numeric(18,4)     | non  |                     |                                                                              | Financière  | Prix unitaire.                                                                                                                             |
+| `currency`                 | char(3)           | non  |                     | FK → currencies.code                                                         | Technique   | Devise du montant (code ISO 4217).                                                                                                         |
+| `image_url`                | text              | oui  |                     |                                                                              | Technique   | URL HTTPS de l'image du produit/service (fiche catalogue et marketplace).                                                                  |
+| `default_tax_rate_percent` | numeric(7,4)      | oui  |                     |                                                                              | Financière  | Taux de taxe proposé par défaut, en pourcentage. Provient d'un référentiel validé ou d'une saisie explicite.                               |
+| `category_id`              | uuid              | oui  |                     | FK composite → organization_product_categories(organization_id, category_id) | Technique   | Catégorie globale sélectionnée par l'organisation pour son catalogue.                                                                      |
+| `product_type_code`        | text              | oui  |                     | FK → product_types.code                                                      | Technique   | Code du type de produit (référentiel global product_types). Oriente le frontend et l'assistant IA.                                         |
+| `metadata`                 | jsonb             | non  | `'{}'::jsonb`       |                                                                              | Technique   | Métadonnées libres JSON de l'article (max 8 Ko), pour les attributs spécifiques à l'activité non couverts par les définitions structurées. |
+| `tags`                     | text[]            | non  | `'{}'::text[]`      |                                                                              | Technique   | Étiquettes libres pour la recherche marketplace (index GIN).                                                                               |
+| `is_featured`              | boolean           | non  | `false`             |                                                                              | Technique   | Vrai si l'article est mis en avant dans la marketplace de l'organisation.                                                                  |
+| `view_count`               | integer           | non  | `0`                 |                                                                              | Technique   | Compteur de vues de la page marketplace de l'article (analytics).                                                                          |
+| `stock_quantity`           | integer           | oui  |                     |                                                                              | Financière  | Quantité en stock (optionnel — NULL si le suivi de stock n'est pas activé pour cet article).                                               |
+| `is_active`                | boolean           | non  | `true`              |                                                                              | Technique   | Vrai si l'élément est utilisable.                                                                                                          |
+| `created_at`               | timestamptz       | non  | `now()`             |                                                                              | Technique   | Date et heure de création.                                                                                                                 |
+| `updated_at`               | timestamptz       | non  | `now()`             |                                                                              | Technique   | Date et heure de la dernière modification.                                                                                                 |
+
+**Clés étrangères**
+
+- `catalog_items_category_fk` : (organization_id, category_id) → organization_product_categories(organization_id, category_id), suppression : NO ACTION
+- `catalog_items_currency_fkey` : (currency) → currencies(code), suppression : NO ACTION
+- `catalog_items_organization_id_fkey` : (organization_id) → organizations(id), suppression : NO ACTION
+- `catalog_items_product_type_code_fkey` : (product_type_code) → product_types(code), suppression : NO ACTION
+
+**Unicité composite**
+
+- `catalog_items_id_organization_id_key` : (id, organization_id)
+
+**Contraintes de validité**
+
+- `catalog_items_default_tax_rate_percent_check` : `CHECK (((default_tax_rate_percent IS NULL) OR ((default_tax_rate_percent >= (0)::numeric) AND (default_tax_rate_percent <= (100)::numeric))))`
+- `catalog_items_image_url_check` : `CHECK (((image_url IS NULL) OR (image_url ~ '^https://'::text)))`
+- `catalog_items_metadata_check` : `CHECK (((jsonb_typeof(metadata) = 'object'::text) AND (pg_column_size(metadata) <= 8192)))`
+- `catalog_items_name_check` : `CHECK (((char_length(btrim(name)) >= 1) AND (char_length(btrim(name)) <= 200)))`
+- `catalog_items_sku_check` : `CHECK (((sku IS NULL) OR (sku ~ '^[A-Za-z0-9._-]{1,40}$'::text)))`
+- `catalog_items_slug_check` : `CHECK (((slug IS NULL) OR ((slug = lower(slug)) AND (slug ~ '^[a-z0-9][a-z0-9-]{1,60}[a-z0-9]$'::text))))`
+- `catalog_items_stock_quantity_check` : `CHECK (((stock_quantity IS NULL) OR (stock_quantity >= 0)))`
+- `catalog_items_unit_price_check` : `CHECK ((unit_price >= (0)::numeric))`
+- `catalog_items_view_count_check` : `CHECK ((view_count >= 0))`
+
+**Index**
+
+- `catalog_items_category_idx` : `CREATE INDEX catalog_items_category_idx ON public.catalog_items USING btree (category_id) WHERE (category_id IS NOT NULL)`
+- `catalog_items_featured_idx` : `CREATE INDEX catalog_items_featured_idx ON public.catalog_items USING btree (organization_id, is_featured DESC, created_at DESC) WHERE (is_active AND is_featured)`
+- `catalog_items_name_trgm_idx` : `CREATE INDEX catalog_items_name_trgm_idx ON public.catalog_items USING gin (name extensions.gin_trgm_ops)`
+- `catalog_items_org_slug_key` : `CREATE UNIQUE INDEX catalog_items_org_slug_key ON public.catalog_items USING btree (organization_id, slug) WHERE (slug IS NOT NULL)`
+- `catalog_items_product_type_idx` : `CREATE INDEX catalog_items_product_type_idx ON public.catalog_items USING btree (product_type_code) WHERE (product_type_code IS NOT NULL)`
+- `catalog_items_sku_normalized_key` : `CREATE UNIQUE INDEX catalog_items_sku_normalized_key ON public.catalog_items USING btree (organization_id, sku_normalized) WHERE (sku_normalized IS NOT NULL)`
+- `catalog_items_tags_idx` : `CREATE INDEX catalog_items_tags_idx ON public.catalog_items USING gin (tags)`
+
+**Triggers**
+
+- `catalog_items_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+
+#### catalog_item_images
+
+Galerie multi-images par article — position d'affichage, texte alternatif, dimensions. Au plus une image primaire par article.
+
+| Colonne           | Type        | Null | Défaut              | Clés                                                              | Sensibilité | Description                                                                    |
+| ----------------- | ----------- | ---- | ------------------- | ----------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------ |
+| `id`              | uuid        | non  | `gen_random_uuid()` | PK<br>UNIQUE(id, organization_id)                                 | Technique   | Identifiant unique de la ligne.                                                |
+| `organization_id` | uuid        | non  |                     | FK → catalog_items.organization_id<br>UNIQUE(id, organization_id) | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations. |
+| `catalog_item_id` | uuid        | non  |                     | FK → catalog_items.id<br>UNIQUE(catalog_item_id, position)        | Technique   | Article du catalogue repris dans la ligne.                                     |
+| `url`             | text        | non  |                     |                                                                   | Technique   | URL HTTPS de la ressource (image, document, etc.).                             |
+| `alt_text`        | text        | oui  |                     |                                                                   | Technique   | Texte alternatif de l'image (accessibilité, SEO).                              |
+| `position`        | smallint    | non  |                     | UNIQUE(catalog_item_id, position)                                 | Technique   | Rang d'affichage dans le document.                                             |
+| `is_primary`      | boolean     | non  | `false`             |                                                                   | Technique   | Vrai pour l'identifiant ou la connexion principale dans son contexte.          |
+| `width`           | integer     | oui  |                     |                                                                   | Technique   | Largeur de l'image en pixels (optionnel).                                      |
+| `height`          | integer     | oui  |                     |                                                                   | Technique   | Hauteur de l'image en pixels (optionnel).                                      |
+| `created_at`      | timestamptz | non  | `now()`             |                                                                   | Technique   | Date et heure de création.                                                     |
+
+**Clés étrangères**
+
+- `catalog_item_images_catalog_item_id_organization_id_fkey` : (catalog_item_id, organization_id) → catalog_items(id, organization_id), suppression : CASCADE
+
+**Unicité composite**
+
+- `catalog_item_images_catalog_item_id_position_key` : (catalog_item_id, position)
+- `catalog_item_images_id_organization_id_key` : (id, organization_id)
+
+**Contraintes de validité**
+
+- `catalog_item_images_alt_text_check` : `CHECK (((alt_text IS NULL) OR (char_length(alt_text) <= 200)))`
+- `catalog_item_images_height_check` : `CHECK (((height IS NULL) OR (height > 0)))`
+- `catalog_item_images_position_check` : `CHECK ((("position" >= 0) AND ("position" <= 20)))`
+- `catalog_item_images_url_check` : `CHECK ((url ~ '^https://'::text))`
+- `catalog_item_images_width_check` : `CHECK (((width IS NULL) OR (width > 0)))`
+
+**Index**
+
+- `catalog_item_images_item_idx` : `CREATE INDEX catalog_item_images_item_idx ON public.catalog_item_images USING btree (catalog_item_id, "position")`
+- `catalog_item_images_primary_key` : `CREATE UNIQUE INDEX catalog_item_images_primary_key ON public.catalog_item_images USING btree (catalog_item_id) WHERE is_primary`
+
+**Triggers**
+
+- `catalog_item_images_sync` : AFTER INSERT OR DELETE OR UPDATE → `catalog_item_primary_image_sync()` — Synchronise catalog_items.image_url avec l'URL de l'image is_primary=true de la galerie (NULL si aucune primaire).
+
+#### catalog_item_attribute_values
+
+Valeurs d'attributs par article — la forme JSONB dépend du type défini dans product_attribute_definitions.
+
+| Colonne                   | Type  | Null | Défaut | Clés                                                                                     | Sensibilité | Description                                                                                                                      |
+| ------------------------- | ----- | ---- | ------ | ---------------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog_item_id`         | uuid  | non  |        | FK → catalog_items.id<br>PK                                                              | Technique   | Article du catalogue repris dans la ligne.                                                                                       |
+| `attribute_definition_id` | uuid  | non  |        | FK → product_attribute_definitions.id<br>PK                                              | Technique   | Référence vers product_attribute_definitions(id).                                                                                |
+| `organization_id`         | uuid  | non  |        | FK → product_attribute_definitions.organization_id<br>FK → catalog_items.organization_id | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                                                   |
+| `value`                   | jsonb | non  |        |                                                                                          | Technique   | Valeur de l'attribut — forme JSONB dépendant du type défini dans product_attribute_definitions (string, number, boolean, array). |
+
+**Clés étrangères**
+
+- `catalog_item_attribute_values_attribute_definition_id_orga_fkey` : (attribute_definition_id, organization_id) → product_attribute_definitions(id, organization_id), suppression : NO ACTION
+- `catalog_item_attribute_values_catalog_item_id_organization_fkey` : (catalog_item_id, organization_id) → catalog_items(id, organization_id), suppression : CASCADE
+
+**Contraintes de validité**
+
+- `catalog_item_attribute_values_value_check` : `CHECK ((pg_column_size(value) <= 2048))`
+
+**Index**
+
+- `catalog_item_attribute_values_attr_idx` : `CREATE INDEX catalog_item_attribute_values_attr_idx ON public.catalog_item_attribute_values USING btree (attribute_definition_id)`
+
+#### product_type_suggestions
+
+Historique des suggestions de type de produit fournies par l'assistant IA — audit, feedback et base d'entraînement future.
+
+| Colonne                | Type         | Null | Défaut              | Clés                    | Sensibilité | Description                                                                                                         |
+| ---------------------- | ------------ | ---- | ------------------- | ----------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | uuid         | non  | `gen_random_uuid()` | PK                      | Technique   | Identifiant unique de la ligne.                                                                                     |
+| `organization_id`      | uuid         | non  |                     | FK → organizations.id   | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                                      |
+| `input_text`           | text         | non  |                     |                         | Technique   | Description saisie par l'utilisateur pour demander une suggestion IA.                                               |
+| `input_images`         | text[]       | non  | `'{}'::text[]`      |                         | Technique   | URLs HTTPS des images fournies à l'IA pour aider à la classification.                                               |
+| `suggested_type_code`  | text         | oui  |                     | FK → product_types.code | Technique   | Code du type de produit suggéré par l'IA.                                                                           |
+| `suggested_attributes` | jsonb        | non  | `'{}'::jsonb`       |                         | Technique   | Attributs extraits ou suggérés par l'IA (couleur, taille, matière, etc.).                                           |
+| `confidence`           | numeric(3,2) | oui  |                     |                         | Technique   | Score de confiance de l'IA (0 = incertain, 1 = certain).                                                            |
+| `accepted`             | boolean      | oui  |                     |                         | Technique   | Vrai si l'utilisateur a accepté la suggestion, faux s'il l'a explicitement refusée, NULL si en attente de décision. |
+| `accepted_at`          | timestamptz  | oui  |                     |                         | Technique   | Date d'acceptation ou de refus de la suggestion.                                                                    |
+| `created_by`           | uuid         | non  |                     | FK → users.id           | Technique   | Utilisateur qui a créé la ligne.                                                                                    |
+| `created_at`           | timestamptz  | non  | `now()`             |                         | Technique   | Date et heure de création.                                                                                          |
+
+**Clés étrangères**
+
+- `product_type_suggestions_created_by_fkey` : (created_by) → users(id), suppression : NO ACTION
+- `product_type_suggestions_organization_id_fkey` : (organization_id) → organizations(id), suppression : NO ACTION
+- `product_type_suggestions_suggested_type_code_fkey` : (suggested_type_code) → product_types(code), suppression : NO ACTION
+
+**Contraintes de validité**
+
+- `product_type_suggestions_accepted_trace` : `CHECK ((((accepted IS NULL) AND (accepted_at IS NULL)) OR ((accepted IS NOT NULL) AND (accepted_at IS NOT NULL))))`
+- `product_type_suggestions_confidence_check` : `CHECK (((confidence IS NULL) OR ((confidence >= (0)::numeric) AND (confidence <= (1)::numeric))))`
+- `product_type_suggestions_input_text_check` : `CHECK (((char_length(btrim(input_text)) >= 1) AND (char_length(btrim(input_text)) <= 500)))`
+- `product_type_suggestions_suggested_attributes_check` : `CHECK (((jsonb_typeof(suggested_attributes) = 'object'::text) AND (pg_column_size(suggested_attributes) <= 4096)))`
+
+**Index**
+
+- `product_type_suggestions_org_idx` : `CREATE INDEX product_type_suggestions_org_idx ON public.product_type_suggestions USING btree (organization_id, created_at DESC)`
+
+### Fonctions
+
+| Nom                               | Arguments | Retour    | Appelable (backend) | Utilisée par (triggers)    | Description                                                                                                        |
+| --------------------------------- | --------- | --------- | ------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `catalog_item_primary_image_sync` | `—`       | `trigger` | Non (trigger)       | `catalog_item_images_sync` | Synchronise catalog_items.image_url avec l'URL de l'image is_primary=true de la galerie (NULL si aucune primaire). |
+
+### Types (énumérations)
+
+| Type                           | Valeurs                                                                                       | Description                                                                                                   |
+| ------------------------------ | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `catalog_item_kind`            | `product`, `service`                                                                          | Énumération catalog item kind : product, service.                                                             |
+| `product_attribute_value_type` | `text`, `number`, `color`, `select`, `multiselect`, `boolean`                                 | Énumération product attribute value type : text, number, color, select, multiselect, boolean.                 |
+| `product_type_scope`           | `fashion`, `footwear`, `electronics`, `food`, `home`, `beauty`, `service`, `digital`, `other` | Énumération product type scope : fashion, footwear, electronics, food, home, beauty, service, digital, other. |
 
 ## Intégrations : annuaire, capacités, routage, échanges, add-ons
 
-### integration_providers
+### Tables
+
+#### integration_providers
 
 Annuaire des systèmes externes connus, avec le niveau de preuve de l'existence de leur API (documentée, sur demande, portail seul, inconnue) et les sources consultées.
 
@@ -2897,7 +3457,7 @@ Annuaire des systèmes externes connus, avec le niveau de preuve de l'existence 
 
 - `integration_providers_kind_idx` : `CREATE INDEX integration_providers_kind_idx ON public.integration_providers USING btree (kind)`
 
-### integration_connections
+#### integration_connections
 
 Connexions d'intégration. Aucune connexion de production ne peut être activée sans accès confirmé et preuve. Aucun secret : seulement une référence vers le coffre.
 
@@ -2940,9 +3500,9 @@ Connexions d'intégration. Aucune connexion de production ne peut être activée
 
 **Triggers**
 
-- `integration_connections_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
+- `integration_connections_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
 
-### integration_capability_types
+#### integration_capability_types
 
 Catalogue des capacités d'intégration que GUC sait demander à un système externe (transmettre une déclaration, encaisser, envoyer un SMS...).
 
@@ -2956,7 +3516,7 @@ Catalogue des capacités d'intégration que GUC sait demander à un système ext
 
 - `integration_capability_types_code_check` : `CHECK ((code ~ '^[a-z]+(\.[a-z_]+)+$'::text))`
 
-### integration_capabilities
+#### integration_capabilities
 
 Capacités activées sur une connexion d'intégration, avec mode (réel, test, assisté, désactivé), délais, reprises et seuil du disjoncteur.
 
@@ -2996,9 +3556,9 @@ Capacités activées sur une connexion d'intégration, avec mode (réel, test, a
 
 **Triggers**
 
-- `integration_capabilities_guard`
+- `integration_capabilities_guard` : BEFORE INSERT OR UPDATE OF connection_id, mode, is_enabled → `integration_capability_guard()` — Une capacité réelle exige une connexion de production activée et confirmée.
 
-### integration_routes
+#### integration_routes
 
 Ordre d'essai des connexions pour une capacité, par organisation, par pays ou globalement, avec repli manuel ou différé en dernier recours.
 
@@ -3039,23 +3599,23 @@ Ordre d'essai des connexions pour une capacité, par organisation, par pays ou g
 
 **Triggers**
 
-- `integration_routes_guard`
+- `integration_routes_guard` : BEFORE INSERT OR UPDATE OF capability_code, capability_id → `integration_route_guard()` — Une route correspond à son type de capacité et respecte la propriété de la connexion.
 
-### integration_health
+#### integration_health
 
 État de santé d'une capacité (disjoncteur fermé, ouvert ou semi-ouvert) pour éviter de marteler un service en panne.
 
-| Colonne                | Type          | Null | Défaut                    | Clés                                   | Sensibilité | Description                                                              |
-| ---------------------- | ------------- | ---- | ------------------------- | -------------------------------------- | ----------- | ------------------------------------------------------------------------ |
-| `capability_id`        | uuid          | non  |                           | FK → integration_capabilities.id<br>PK | Technique   | Capacité activée utilisée par cette route. Vide pour une étape de repli. |
-| `state`                | circuit_state | non  | `'closed'::circuit_state` |                                        | Technique   | État courant du dialogue USSD. Valeurs : closed, open, half_open.        |
-| `consecutive_failures` | integer       | non  | `0`                       |                                        | Technique   | Échecs consécutifs depuis le dernier succès.                             |
-| `last_success_at`      | timestamptz   | oui  |                           |                                        | Technique   | Date et heure : last success.                                            |
-| `last_failure_at`      | timestamptz   | oui  |                           |                                        | Technique   | Date et heure : last failure.                                            |
-| `last_error_code`      | text          | oui  |                           |                                        | Technique   | Dernier code d'erreur reçu.                                              |
-| `opened_at`            | timestamptz   | oui  |                           |                                        | Technique   | Date de première ouverture par le destinataire.                          |
-| `next_probe_at`        | timestamptz   | oui  |                           |                                        | Technique   | Date à partir de laquelle une nouvelle tentative de sonde est permise.   |
-| `updated_at`           | timestamptz   | non  | `now()`                   |                                        | Technique   | Date et heure de la dernière modification.                               |
+| Colonne                | Type          | Null | Défaut                    | Clés                                   | Sensibilité | Description                                                                       |
+| ---------------------- | ------------- | ---- | ------------------------- | -------------------------------------- | ----------- | --------------------------------------------------------------------------------- |
+| `capability_id`        | uuid          | non  |                           | FK → integration_capabilities.id<br>PK | Technique   | Capacité activée utilisée par cette route. Vide pour une étape de repli.          |
+| `state`                | circuit_state | non  | `'closed'::circuit_state` |                                        | Technique   | État du disjoncteur (closed, open, half_open). Valeurs : closed, open, half_open. |
+| `consecutive_failures` | integer       | non  | `0`                       |                                        | Technique   | Échecs consécutifs depuis le dernier succès.                                      |
+| `last_success_at`      | timestamptz   | oui  |                           |                                        | Technique   | Date et heure : last success.                                                     |
+| `last_failure_at`      | timestamptz   | oui  |                           |                                        | Technique   | Date et heure : last failure.                                                     |
+| `last_error_code`      | text          | oui  |                           |                                        | Technique   | Dernier code d'erreur reçu.                                                       |
+| `opened_at`            | timestamptz   | oui  |                           |                                        | Technique   | Date d'ouverture du disjoncteur.                                                  |
+| `next_probe_at`        | timestamptz   | oui  |                           |                                        | Technique   | Date à partir de laquelle une nouvelle tentative de sonde est permise.            |
+| `updated_at`           | timestamptz   | non  | `now()`                   |                                        | Technique   | Date et heure de la dernière modification.                                        |
 
 **Clés étrangères**
 
@@ -3066,7 +3626,7 @@ Ordre d'essai des connexions pour une capacité, par organisation, par pays ou g
 - `integration_health_consecutive_failures_check` : `CHECK ((consecutive_failures >= 0))`
 - `integration_health_open_has_probe` : `CHECK (((state = 'closed'::circuit_state) OR (next_probe_at IS NOT NULL)))`
 
-### integration_inbound_events
+#### integration_inbound_events
 
 Événements reçus d'un système externe (webhooks entrants), dédupliqués par identifiant et en ajout seul hors résultat de traitement.
 
@@ -3100,9 +3660,9 @@ Ordre d'essai des connexions pour une capacité, par organisation, par pays ou g
 
 **Triggers**
 
-- `integration_inbound_events_guard` : BEFORE DELETE OR UPDATE → `integration_inbound_guard()`
+- `integration_inbound_events_guard` : BEFORE DELETE OR UPDATE → `integration_inbound_guard()` — Événements entrants : suppression refusée, seul le résultat de traitement change.
 
-### integration_exchanges
+#### integration_exchanges
 
 Journal des échanges avec les systèmes externes, sans secrets ni contenu complet. Append-only.
 
@@ -3147,9 +3707,9 @@ Journal des échanges avec les systèmes externes, sans secrets ni contenu compl
 
 **Triggers**
 
-- `integration_exchanges_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
+- `integration_exchanges_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
 
-### integration_plans
+#### integration_plans
 
 Offres tarifaires par provider d'intégration (free, standard, enterprise). Le prix du catalogue est MIN(price_amount) des plans actifs.
 
@@ -3186,7 +3746,7 @@ Offres tarifaires par provider d'intégration (free, standard, enterprise). Le p
 - `integration_plans_price_amount_check` : `CHECK ((price_amount >= (0)::numeric))`
 - `integration_plans_trial_days_check` : `CHECK (((trial_days >= 0) AND (trial_days <= 365)))`
 
-### integration_subscriptions
+#### integration_subscriptions
 
 Add-on : abonnement d'une organisation à un provider d'intégration. Une ligne active donne accès à toutes les capacités des connexions du provider, filtrées par le plan.
 
@@ -3225,11 +3785,34 @@ Add-on : abonnement d'une organisation à un provider d'intégration. Une ligne 
 
 **Triggers**
 
-- `integration_subscriptions_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
+- `integration_subscriptions_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+
+### Fonctions
+
+| Nom                            | Arguments                                                         | Retour                                                                                                                  | Appelable (backend) | Utilisée par (triggers)            | Description                                                                                                     |
+| ------------------------------ | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `integration_capability_guard` | `—`                                                               | `trigger`                                                                                                               | Non (trigger)       | `integration_capabilities_guard`   | Une capacité réelle exige une connexion de production activée et confirmée.                                     |
+| `integration_inbound_guard`    | `—`                                                               | `trigger`                                                                                                               | Non (trigger)       | `integration_inbound_events_guard` | Événements entrants : suppression refusée, seul le résultat de traitement change.                               |
+| `integration_route_guard`      | `—`                                                               | `trigger`                                                                                                               | Non (trigger)       | `integration_routes_guard`         | Une route correspond à son type de capacité et respecte la propriété de la connexion.                           |
+| `record_integration_result`    | `p_capability uuid, p_success boolean, p_error_code text`         | `circuit_state`                                                                                                         | Oui                 | —                                  | Enregistre un succès ou un échec et fait évoluer le disjoncteur.                                                |
+| `resolve_integration_route`    | `p_organization uuid, p_capability text, p_allow_sandbox boolean` | `TABLE(step integer, route_id uuid, capability_id uuid, connection_id uuid, mode integration_mode, fallback_kind text)` | Oui                 | —                                  | Retourne dans l'ordre les routes utilisables pour une capacité et une organisation : réelles saines puis repli. |
+
+### Types (énumérations)
+
+| Type                      | Valeurs                                                                                                         | Description                                                                                                                         |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `api_availability`        | `public_documented`, `access_on_request`, `vendor_advertised`, `reported_unconfirmed`, `portal_only`, `unknown` | Énumération api availability : public_documented, access_on_request, vendor_advertised, reported_unconfirmed, portal_only, unknown. |
+| `circuit_state`           | `closed`, `open`, `half_open`                                                                                   | Énumération circuit state : closed, open, half_open.                                                                                |
+| `exchange_direction`      | `outbound`, `inbound`                                                                                           | Énumération exchange direction : outbound, inbound.                                                                                 |
+| `integration_environment` | `sandbox`, `production`                                                                                         | Énumération integration environment : sandbox, production.                                                                          |
+| `integration_kind`        | `tax_administration`, `taxpayer_identity`, `payment`, `sms`, `email`, `push`, `accounting_import`, `ussd`       | Énumération integration kind : tax_administration, taxpayer_identity, payment, sms, email, push, accounting_import, ussd.           |
+| `integration_mode`        | `live`, `sandbox`, `assisted`, `disabled`                                                                       | Énumération integration mode : live, sandbox, assisted, disabled.                                                                   |
 
 ## Plateforme d'applications (modèle Shopify)
 
-### api_scopes
+### Tables
+
+#### api_scopes
 
 Catalogue des portées d'accès de l'API publique, rattachées aux permissions internes.
 
@@ -3248,7 +3831,7 @@ Catalogue des portées d'accès de l'API publique, rattachées aux permissions i
 
 - `api_scopes_code_check` : `CHECK ((code ~ '^(read\|write)_[a-z_]+$'::text))`
 
-### api_rate_limit_policies
+#### api_rate_limit_policies
 
 Politiques de limitation de débit (seau à jetons). Valeurs de départ à ajuster après mesure.
 
@@ -3265,7 +3848,7 @@ Politiques de limitation de débit (seau à jetons). Valeurs de départ à ajust
 - `api_rate_limit_policies_code_check` : `CHECK ((code ~ '^[a-z0-9_]+$'::text))`
 - `api_rate_limit_policies_leak_rate_per_second_check` : `CHECK ((leak_rate_per_second > (0)::numeric))`
 
-### app_listings
+#### app_listings
 
 Annuaire des applications : connecteurs, extensions et applications personnalisées. Équivalent d'un magasin d'applications avec revue avant publication.
 
@@ -3277,6 +3860,8 @@ Annuaire des applications : connecteurs, extensions et applications personnalis�
 | `developer_name`          | text        | non  |                     |                               | Technique   | Éditeur de l'application.                                                                                                              |
 | `summary`                 | text        | non  |                     |                               | Technique   | Résumé court affiché dans l'annuaire.                                                                                                  |
 | `description`             | text        | oui  |                     |                               | Technique   | Texte descriptif.                                                                                                                      |
+| `logo_url`                | text        | oui  |                     |                               | Technique   | URL HTTPS du logo.                                                                                                                     |
+| `cover_url`               | text        | oui  |                     |                               | Technique   | URL HTTPS de l'image de couverture (optionnel).                                                                                        |
 | `kind`                    | text        | non  |                     |                               | Technique   | Catégorie de l'objet. Valeurs : connector, extension, custom.                                                                          |
 | `visibility`              | text        | non  |                     |                               | Technique   | Publique, privée à une organisation ou personnalisée pour une organisation. Valeurs : public, private, custom.                         |
 | `status`                  | text        | non  | `'draft'::text`     |                               | Technique   | Statut de la ligne. Les transitions autorisées sont contrôlées par la base. Valeurs : draft, in_review, published, suspended, retired. |
@@ -3302,8 +3887,10 @@ Annuaire des applications : connecteurs, extensions et applications personnalis�
 
 - `app_listings_code_check` : `CHECK ((code ~ '^[a-z0-9_-]{3,60}$'::text))`
 - `app_listings_connector_has_provider` : `CHECK (((kind = 'connector'::text) = (integration_provider_id IS NOT NULL)))`
+- `app_listings_cover_url_check` : `CHECK (((cover_url IS NULL) OR (cover_url ~ '^https://'::text)))`
 - `app_listings_homepage_url_check` : `CHECK (((homepage_url IS NULL) OR (homepage_url ~ '^https://'::text)))`
 - `app_listings_kind_check` : `CHECK ((kind = ANY (ARRAY['connector'::text, 'extension'::text, 'custom'::text])))`
+- `app_listings_logo_url_check` : `CHECK (((logo_url IS NULL) OR (logo_url ~ '^https://'::text)))`
 - `app_listings_name_check` : `CHECK (((char_length(btrim(name)) >= 2) AND (char_length(btrim(name)) <= 120)))`
 - `app_listings_privacy_policy_url_check` : `CHECK (((privacy_policy_url IS NULL) OR (privacy_policy_url ~ '^https://'::text)))`
 - `app_listings_private_needs_owner` : `CHECK (((visibility = 'public'::text) OR (owner_organization_id IS NOT NULL)))`
@@ -3321,10 +3908,10 @@ Annuaire des applications : connecteurs, extensions et applications personnalis�
 
 **Triggers**
 
-- `app_listings_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
-- `app_listings_transition` : BEFORE UPDATE → `enforce_state_transition('app_listing', 'status')`
+- `app_listings_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+- `app_listings_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### app_versions
+#### app_versions
 
 Versions d'une application avec portées demandées, sujets de webhook et adresses de redirection. Immuables une fois publiées.
 
@@ -3359,9 +3946,9 @@ Versions d'une application avec portées demandées, sujets de webhook et adress
 
 **Triggers**
 
-- `app_versions_guard` : BEFORE INSERT OR UPDATE → `app_version_guard()`
+- `app_versions_guard` : BEFORE INSERT OR UPDATE → `app_version_guard()` — Une version d'application ne demande que des portées et sujets connus, avec des adresses HTTPS ; immuable une fois publiée.
 
-### app_credentials
+#### app_credentials
 
 Identifiants OAuth d'une application. Seule l'empreinte du secret est conservée.
 
@@ -3387,7 +3974,7 @@ Identifiants OAuth d'une application. Seule l'empreinte du secret est conservée
 
 - `app_credentials_app_idx` : `CREATE INDEX app_credentials_app_idx ON public.app_credentials USING btree (app_id) WHERE (revoked_at IS NULL)`
 
-### app_installations
+#### app_installations
 
 Installation d'une application dans une organisation, avec les portées accordées par l'organisation.
 
@@ -3433,12 +4020,12 @@ Installation d'une application dans une organisation, avec les portées accordé
 
 **Triggers**
 
-- `app_installations_cleanup`
-- `app_installations_guard` : BEFORE INSERT OR UPDATE → `app_installation_guard()`
-- `app_installations_history` : AFTER INSERT OR UPDATE → `app_installation_history()`
-- `app_installations_transition` : BEFORE UPDATE → `enforce_state_transition('app_installation', 'status')`
+- `app_installations_cleanup` : AFTER UPDATE OF status → `app_installation_cleanup()` — À la désinstallation : révoque les jetons, désactive les webhooks et publie app/uninstalled.
+- `app_installations_guard` : BEFORE INSERT OR UPDATE → `app_installation_guard()` — Installation : application publiée, portées demandées, installateur autorisé, réservation aux propriétaires.
+- `app_installations_history` : AFTER INSERT OR UPDATE → `app_installation_history()` — Historise l'installation, les changements de statut et de portées.
+- `app_installations_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### app_installation_events
+#### app_installation_events
 
 Journal des événements d'une installation : installation, changement de portées, suspension, désinstallation. Ajout seul.
 
@@ -3468,9 +4055,9 @@ Journal des événements d'une installation : installation, changement de porté
 
 **Triggers**
 
-- `app_installation_events_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
+- `app_installation_events_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
 
-### app_access_tokens
+#### app_access_tokens
 
 Jetons d'accès d'une installation, limités aux portées accordées. Seule l'empreinte est conservée.
 
@@ -3506,9 +4093,9 @@ Jetons d'accès d'une installation, limités aux portées accordées. Seule l'em
 
 **Triggers**
 
-- `app_access_tokens_guard` : BEFORE INSERT OR UPDATE → `app_access_token_guard()`
+- `app_access_tokens_guard` : BEFORE INSERT OR UPDATE → `app_access_token_guard()` — Un jeton n'est émis que pour une installation active, dans la limite des portées accordées ; immuable.
 
-### oauth_authorization_codes
+#### oauth_authorization_codes
 
 Codes d'autorisation OAuth de dix minutes au plus, avec PKCE obligatoire.
 
@@ -3544,7 +4131,7 @@ Codes d'autorisation OAuth de dix minutes au plus, avec PKCE obligatoire.
 
 - `oauth_authorization_codes_expiry_idx` : `CREATE INDEX oauth_authorization_codes_expiry_idx ON public.oauth_authorization_codes USING btree (expires_at) WHERE (consumed_at IS NULL)`
 
-### webhook_topics
+#### webhook_topics
 
 Sujets d'événement auxquels une application peut s'abonner, avec la portée requise.
 
@@ -3563,7 +4150,7 @@ Sujets d'événement auxquels une application peut s'abonner, avec la portée re
 
 - `webhook_topics_code_check` : `CHECK ((code ~ '^[a-z_]+/[a-z_]+$'::text))`
 
-### webhook_subscriptions
+#### webhook_subscriptions
 
 Abonnements d'une organisation ou d'une installation à un sujet d'événement, vers une adresse HTTPS publique. Désactivés après des échecs répétés.
 
@@ -3608,9 +4195,9 @@ Abonnements d'une organisation ou d'une installation à un sujet d'événement, 
 
 **Triggers**
 
-- `webhook_subscriptions_guard`
+- `webhook_subscriptions_guard` : BEFORE INSERT OR UPDATE OF topic, installation_id → `webhook_subscription_guard()` — Un abonnement exige la portée du sujet et une installation active.
 
-### webhook_deliveries
+#### webhook_deliveries
 
 Livraisons de webhook avec reprises et attente exponentielle. Le contenu est immuable.
 
@@ -3654,26 +4241,26 @@ Livraisons de webhook avec reprises et attente exponentielle. Le contenu est imm
 
 **Triggers**
 
-- `webhook_deliveries_guard` : BEFORE DELETE OR UPDATE → `webhook_delivery_guard()`
+- `webhook_deliveries_guard` : BEFORE DELETE OR UPDATE → `webhook_delivery_guard()` — Contenu d'une livraison immuable, suppression refusée.
 
-### metafield_definitions
+#### metafield_definitions
 
 Définitions de champs personnalisés par type de ressource, avec type de valeur et niveau d'accès.
 
-| Colonne           | Type        | Null | Défaut                   | Clés                                                                         | Sensibilité | Description                                                                                                                                            |
-| ----------------- | ----------- | ---- | ------------------------ | ---------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`              | uuid        | non  | `gen_random_uuid()`      | PK                                                                           | Technique   | Identifiant unique de la ligne.                                                                                                                        |
-| `organization_id` | uuid        | oui  |                          | FK → organizations.id<br>UNIQUE(organization_id, owner_type, namespace, key) | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                                                                         |
-| `app_id`          | uuid        | oui  |                          | FK → app_listings.id                                                         | Technique   | Application concernée.                                                                                                                                 |
-| `owner_type`      | text        | non  |                          | UNIQUE(organization_id, owner_type, namespace, key)                          | Technique   | Type de ressource qui porte la valeur. Valeurs : organization, accounting_entry, invoice, business_party, declaration_case, catalog_item, employee.    |
-| `namespace`       | text        | non  |                          | UNIQUE(organization_id, owner_type, namespace, key)                          | Technique   | Espace de noms du champ, propre à son éditeur.                                                                                                         |
-| `key`             | text        | non  |                          | UNIQUE(organization_id, owner_type, namespace, key)                          | Technique   | Clé du champ dans son espace de noms.                                                                                                                  |
-| `name`            | text        | non  |                          |                                                                              | Technique   | Nom ou libellé.                                                                                                                                        |
-| `description`     | text        | oui  |                          |                                                                              | Technique   | Texte descriptif.                                                                                                                                      |
-| `value_type`      | text        | non  |                          |                                                                              | Technique   | Type de la valeur. Valeurs : single_line_text, number_integer, number_decimal, boolean, date, url, json.                                               |
-| `validations`     | jsonb       | non  | `'{}'::jsonb`            |                                                                              | Technique   | Règles de validation propres au type, structurées.                                                                                                     |
-| `access`          | text        | non  | `'merchant_write'::text` |                                                                              | Technique   | Niveau d'accès : privé, application propriétaire, lecture ou écriture par l'organisation. Valeurs : private, owner_app, merchant_read, merchant_write. |
-| `created_at`      | timestamptz | non  | `now()`                  |                                                                              | Technique   | Date et heure de création.                                                                                                                             |
+| Colonne           | Type        | Null | Défaut                   | Clés                                                                         | Sensibilité | Description                                                                                                                                                                                       |
+| ----------------- | ----------- | ---- | ------------------------ | ---------------------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | uuid        | non  | `gen_random_uuid()`      | PK                                                                           | Technique   | Identifiant unique de la ligne.                                                                                                                                                                   |
+| `organization_id` | uuid        | oui  |                          | FK → organizations.id<br>UNIQUE(organization_id, owner_type, namespace, key) | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                                                                                                                    |
+| `app_id`          | uuid        | oui  |                          | FK → app_listings.id                                                         | Technique   | Application concernée.                                                                                                                                                                            |
+| `owner_type`      | text        | non  |                          | UNIQUE(organization_id, owner_type, namespace, key)                          | Technique   | Type de ressource qui porte la valeur. Valeurs : organization, accounting_entry, invoice, business_party, declaration_case, catalog_item, employee.                                               |
+| `namespace`       | text        | non  |                          | UNIQUE(organization_id, owner_type, namespace, key)                          | Technique   | Espace de noms du champ, propre à son éditeur.                                                                                                                                                    |
+| `key`             | text        | non  |                          | UNIQUE(organization_id, owner_type, namespace, key)                          | Technique   | Clé du champ dans son espace de noms.                                                                                                                                                             |
+| `name`            | text        | non  |                          |                                                                              | Technique   | Nom ou libellé.                                                                                                                                                                                   |
+| `description`     | text        | oui  |                          |                                                                              | Technique   | Texte descriptif.                                                                                                                                                                                 |
+| `value_type`      | text        | non  |                          |                                                                              | Technique   | Type de valeur du métachamp : single_line_text, number_integer, number_decimal, boolean, date, url ou json. Valeurs : single_line_text, number_integer, number_decimal, boolean, date, url, json. |
+| `validations`     | jsonb       | non  | `'{}'::jsonb`            |                                                                              | Technique   | Règles de validation propres au type, structurées.                                                                                                                                                |
+| `access`          | text        | non  | `'merchant_write'::text` |                                                                              | Technique   | Niveau d'accès : privé, application propriétaire, lecture ou écriture par l'organisation. Valeurs : private, owner_app, merchant_read, merchant_write.                                            |
+| `created_at`      | timestamptz | non  | `now()`                  |                                                                              | Technique   | Date et heure de création.                                                                                                                                                                        |
 
 **Clés étrangères**
 
@@ -3697,7 +4284,7 @@ Définitions de champs personnalisés par type de ressource, avec type de valeur
 
 - `metafield_definitions_org_idx` : `CREATE INDEX metafield_definitions_org_idx ON public.metafield_definitions USING btree (organization_id, owner_type)`
 
-### metafield_values
+#### metafield_values
 
 Valeurs des champs personnalisés pour une ressource d'une organisation. Type et existence de la ressource vérifiés à l'écriture.
 
@@ -3707,7 +4294,7 @@ Valeurs des champs personnalisés pour une ressource d'une organisation. Type et
 | `organization_id` | uuid        | non  |                     | FK → organizations.id                                            | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations. |
 | `definition_id`   | uuid        | non  |                     | FK → metafield_definitions.id<br>UNIQUE(definition_id, owner_id) | Technique   | Définition du champ.                                                           |
 | `owner_id`        | uuid        | non  |                     | UNIQUE(definition_id, owner_id)                                  | Technique   | Identifiant de la ressource qui porte la valeur.                               |
-| `value`           | jsonb       | non  |                     |                                                                  | Technique   | Valeur au format JSON, conforme au type de la définition.                      |
+| `value`           | jsonb       | non  |                     |                                                                  | Technique   | Valeur du métachamp, conforme au type déclaré dans metafield_definitions.      |
 | `created_at`      | timestamptz | non  | `now()`             |                                                                  | Technique   | Date et heure de création.                                                     |
 | `updated_at`      | timestamptz | non  | `now()`             |                                                                  | Technique   | Date et heure de la dernière modification.                                     |
 
@@ -3730,10 +4317,10 @@ Valeurs des champs personnalisés pour une ressource d'une organisation. Type et
 
 **Triggers**
 
-- `metafield_values_guard`
-- `metafield_values_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
+- `metafield_values_guard` : BEFORE INSERT OR UPDATE OF value, owner_id, definition_id → `metafield_value_guard()` — Vérifie le type de la valeur, l'existence de la ressource et la cohérence d'organisation.
+- `metafield_values_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
 
-### extension_points
+#### extension_points
 
 Emplacements de l'interface où une application peut ajouter un élément.
 
@@ -3747,7 +4334,7 @@ Emplacements de l'interface où une application peut ajouter un élément.
 
 - `extension_points_code_check` : `CHECK ((code ~ '^[a-z_]+(\.[a-z_]+)+$'::text))`
 
-### app_extensions
+#### app_extensions
 
 Éléments d'interface fournis par une version d'application à un emplacement donné.
 
@@ -3782,7 +4369,7 @@ Emplacements de l'interface où une application peut ajouter un élément.
 
 - `app_extensions_point_idx` : `CREATE INDEX app_extensions_point_idx ON public.app_extensions USING btree (extension_point) WHERE is_active`
 
-### app_plans
+#### app_plans
 
 Offres tarifaires d'une application payante.
 
@@ -3815,7 +4402,7 @@ Offres tarifaires d'une application payante.
 - `app_plans_code_check` : `CHECK ((code ~ '^[a-z0-9_-]{2,40}$'::text))`
 - `app_plans_trial_days_check` : `CHECK (((trial_days >= 0) AND (trial_days <= 365)))`
 
-### app_subscriptions
+#### app_subscriptions
 
 Abonnement d'une installation à une offre. Un seul abonnement en cours par installation.
 
@@ -3851,11 +4438,29 @@ Abonnement d'une installation à une offre. Un seul abonnement en cours par inst
 
 **Triggers**
 
-- `app_subscriptions_guard`
+- `app_subscriptions_guard` : BEFORE INSERT OR UPDATE OF installation_id, app_id → `app_subscription_guard()` — L'offre appartient à l'application installée.
+
+### Fonctions
+
+| Nom                          | Arguments                                                | Retour    | Appelable (backend) | Utilisée par (triggers)       | Description                                                                                                                 |
+| ---------------------------- | -------------------------------------------------------- | --------- | ------------------- | ----------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `app_access_token_guard`     | `—`                                                      | `trigger` | Non (trigger)       | `app_access_tokens_guard`     | Un jeton n'est émis que pour une installation active, dans la limite des portées accordées ; immuable.                      |
+| `app_installation_cleanup`   | `—`                                                      | `trigger` | Non (trigger)       | `app_installations_cleanup`   | À la désinstallation : révoque les jetons, désactive les webhooks et publie app/uninstalled.                                |
+| `app_installation_guard`     | `—`                                                      | `trigger` | Non (trigger)       | `app_installations_guard`     | Installation : application publiée, portées demandées, installateur autorisé, réservation aux propriétaires.                |
+| `app_installation_history`   | `—`                                                      | `trigger` | Non (trigger)       | `app_installations_history`   | Historise l'installation, les changements de statut et de portées.                                                          |
+| `app_subscription_guard`     | `—`                                                      | `trigger` | Non (trigger)       | `app_subscriptions_guard`     | L'offre appartient à l'application installée.                                                                               |
+| `app_version_guard`          | `—`                                                      | `trigger` | Non (trigger)       | `app_versions_guard`          | Une version d'application ne demande que des portées et sujets connus, avec des adresses HTTPS ; immuable une fois publiée. |
+| `metafield_owner_exists`     | `p_type text, p_organization uuid, p_owner uuid`         | `boolean` | Oui                 | —                             | Vérifie qu'une ressource existe dans l'organisation, depuis une liste fermée de tables.                                     |
+| `metafield_value_guard`      | `—`                                                      | `trigger` | Non (trigger)       | `metafield_values_guard`      | Vérifie le type de la valeur, l'existence de la ressource et la cohérence d'organisation.                                   |
+| `record_webhook_result`      | `p_delivery bigint, p_http_status integer, p_error text` | `text`    | Oui                 | —                             | Enregistre le résultat d'une livraison : succès, nouvel essai exponentiel, abandon, désactivation de l'abonnement.          |
+| `webhook_delivery_guard`     | `—`                                                      | `trigger` | Non (trigger)       | `webhook_deliveries_guard`    | Contenu d'une livraison immuable, suppression refusée.                                                                      |
+| `webhook_subscription_guard` | `—`                                                      | `trigger` | Non (trigger)       | `webhook_subscriptions_guard` | Un abonnement exige la portée du sujet et une installation active.                                                          |
 
 ## Audit, support, notifications, conformité et exploitation
 
-### audit_events
+### Tables
+
+#### audit_events
 
 Journal d'audit chaîné par empreintes et append-only. La vérification passe par verify_audit_chain().
 
@@ -3903,11 +4508,11 @@ Journal d'audit chaîné par empreintes et append-only. La vérification passe p
 
 **Triggers**
 
-- `audit_events_chain_insert` : BEFORE INSERT → `audit_events_chain()`
-- `audit_events_no_truncate` : BEFORE TRUNCATE → `reject_mutation()`
-- `audit_events_no_update` : BEFORE DELETE OR UPDATE → `reject_mutation()`
+- `audit_events_chain_insert` : BEFORE INSERT → `audit_events_chain()` — Chaîne chaque nouvelle ligne d'audit à la précédente sous verrou.
+- `audit_events_no_truncate` : BEFORE TRUNCATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
+- `audit_events_no_update` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
 
-### support_tickets
+#### support_tickets
 
 Demandes d'assistance. Les agents travaillent via v_support_tickets_masked, sans montants ni documents.
 
@@ -3918,7 +4523,7 @@ Demandes d'assistance. Les agents travaillent via v_support_tickets_masked, sans
 | `requester_user_id` | uuid            | non  |                                                               | FK → users.id         | Technique   | Référence vers users(id).                                                                                           |
 | `organization_id`   | uuid            | oui  |                                                               | FK → organizations.id | Technique   | Organisation propriétaire de la ligne. Sert à l'isolation entre organisations.                                      |
 | `category`          | text            | non  |                                                               |                       | Technique   | Catégorie.                                                                                                          |
-| `subject`           | text            | non  |                                                               |                       | Technique   | Objet du message ou de la demande.                                                                                  |
+| `subject`           | text            | non  |                                                               |                       | Technique   | Identifiant immuable du compte chez le provider OAuth (champ sub).                                                  |
 | `priority`          | ticket_priority | non  | `'normal'::ticket_priority`                                   |                       | Technique   | Ordre d'essai ou d'importance. Les petites valeurs passent d'abord pour un routage. Valeurs : low, normal, high.    |
 | `status`            | ticket_status   | non  | `'open'::ticket_status`                                       |                       | Technique   | Statut de la ligne. Les transitions autorisées sont contrôlées par la base. Valeurs : open, waiting_user, resolved. |
 | `assigned_to`       | uuid            | oui  |                                                               | FK → users.id         | Technique   | Référence vers users(id).                                                                                           |
@@ -3945,10 +4550,10 @@ Demandes d'assistance. Les agents travaillent via v_support_tickets_masked, sans
 
 **Triggers**
 
-- `support_tickets_set_updated_at` : BEFORE UPDATE → `set_updated_at()`
-- `support_tickets_transition` : BEFORE UPDATE → `enforce_state_transition('support_ticket', 'status')`
+- `support_tickets_set_updated_at` : BEFORE UPDATE → `set_updated_at()` — Met à jour updated_at à chaque modification.
+- `support_tickets_transition` : BEFORE UPDATE → `enforce_state_transition()` — Refuse un changement d'état absent de la table state_transitions.
 
-### support_ticket_messages
+#### support_ticket_messages
 
 Échanges d'un ticket, notes internes comprises. Append-only.
 
@@ -3976,9 +4581,9 @@ Demandes d'assistance. Les agents travaillent via v_support_tickets_masked, sans
 
 **Triggers**
 
-- `support_ticket_messages_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()`
+- `support_ticket_messages_append_only` : BEFORE DELETE OR UPDATE → `reject_mutation()` — Refuse toute modification ou suppression : sert aux tables en ajout seul.
 
-### notifications
+#### notifications
 
 Notification destinée à un utilisateur. Stocke un type et des paramètres, pas le texte, pour la traduction.
 
@@ -4010,7 +4615,7 @@ Notification destinée à un utilisateur. Stocke un type et des paramètres, pas
 - `notifications_unread_idx` : `CREATE INDEX notifications_unread_idx ON public.notifications USING btree (user_id, created_at DESC) WHERE (read_at IS NULL)`
 - `notifications_user_idx` : `CREATE INDEX notifications_user_idx ON public.notifications USING btree (user_id, created_at DESC)`
 
-### notification_deliveries
+#### notification_deliveries
 
 Envois par canal avec reprise. Le destinataire est résolu à l'envoi, aucune coordonnée n'est dupliquée.
 
@@ -4044,7 +4649,7 @@ Envois par canal avec reprise. Le destinataire est résolu à l'envoi, aucune co
 
 - `notification_deliveries_queue_idx` : `CREATE INDEX notification_deliveries_queue_idx ON public.notification_deliveries USING btree (next_attempt_at) WHERE (status = 'queued'::delivery_status)`
 
-### notification_preferences
+#### notification_preferences
 
 Choix de l'utilisateur par type d'événement et par canal.
 
@@ -4064,21 +4669,21 @@ Choix de l'utilisateur par type d'événement et par canal.
 
 - `notification_preferences_event_type_check` : `CHECK ((event_type ~ '^[a-z0-9_.]+$'::text))`
 
-### message_templates
+#### message_templates
 
 Modèles de message versionnés et traduits par canal et par langue.
 
-| Colonne      | Type                 | Null | Défaut              | Clés                                                        | Sensibilité | Description                                                       |
-| ------------ | -------------------- | ---- | ------------------- | ----------------------------------------------------------- | ----------- | ----------------------------------------------------------------- |
-| `id`         | uuid                 | non  | `gen_random_uuid()` | PK                                                          | Technique   | Identifiant unique de la ligne.                                   |
-| `code`       | text                 | non  |                     | UNIQUE(code, channel, locale, version)                      | Technique   | Code court stable, utilisé dans les échanges et la configuration. |
-| `channel`    | notification_channel | non  |                     | UNIQUE(code, channel, locale, version)                      | Technique   | Canal de diffusion. Valeurs : in_app, email, sms, push.           |
-| `locale`     | text                 | non  |                     | FK → locales.code<br>UNIQUE(code, channel, locale, version) | Technique   | Langue (code ISO 639).                                            |
-| `version`    | integer              | non  | `1`                 | UNIQUE(code, channel, locale, version)                      | Technique   | Numéro de version.                                                |
-| `subject`    | text                 | oui  |                     |                                                             | Technique   | Objet du message ou de la demande.                                |
-| `body`       | text                 | non  |                     |                                                             | Technique   | Contenu du message.                                               |
-| `is_active`  | boolean              | non  | `false`             |                                                             | Technique   | Vrai si l'élément est utilisable.                                 |
-| `created_at` | timestamptz          | non  | `now()`             |                                                             | Technique   | Date et heure de création.                                        |
+| Colonne      | Type                 | Null | Défaut              | Clés                                                        | Sensibilité | Description                                                        |
+| ------------ | -------------------- | ---- | ------------------- | ----------------------------------------------------------- | ----------- | ------------------------------------------------------------------ |
+| `id`         | uuid                 | non  | `gen_random_uuid()` | PK                                                          | Technique   | Identifiant unique de la ligne.                                    |
+| `code`       | text                 | non  |                     | UNIQUE(code, channel, locale, version)                      | Technique   | Code court stable, utilisé dans les échanges et la configuration.  |
+| `channel`    | notification_channel | non  |                     | UNIQUE(code, channel, locale, version)                      | Technique   | Canal de diffusion. Valeurs : in_app, email, sms, push.            |
+| `locale`     | text                 | non  |                     | FK → locales.code<br>UNIQUE(code, channel, locale, version) | Technique   | Langue (code ISO 639).                                             |
+| `version`    | integer              | non  | `1`                 | UNIQUE(code, channel, locale, version)                      | Technique   | Numéro de version.                                                 |
+| `subject`    | text                 | oui  |                     |                                                             | Technique   | Identifiant immuable du compte chez le provider OAuth (champ sub). |
+| `body`       | text                 | non  |                     |                                                             | Technique   | Contenu du message.                                                |
+| `is_active`  | boolean              | non  | `false`             |                                                             | Technique   | Vrai si l'élément est utilisable.                                  |
+| `created_at` | timestamptz          | non  | `now()`             |                                                             | Technique   | Date et heure de création.                                         |
 
 **Clés étrangères**
 
@@ -4098,7 +4703,7 @@ Modèles de message versionnés et traduits par canal et par langue.
 
 - `message_templates_active_key` : `CREATE UNIQUE INDEX message_templates_active_key ON public.message_templates USING btree (code, channel, locale) WHERE is_active`
 
-### outbox_events
+#### outbox_events
 
 File transactionnelle d'événements à publier (notifications, transmissions). dedupe_key évite les doublons.
 
@@ -4126,7 +4731,7 @@ File transactionnelle d'événements à publier (notifications, transmissions). 
 
 - `outbox_events_pending_idx` : `CREATE INDEX outbox_events_pending_idx ON public.outbox_events USING btree (available_at) WHERE (published_at IS NULL)`
 
-### api_idempotency_keys
+#### api_idempotency_keys
 
 Clés d'idempotence des requêtes d'écriture de l'API, avec réponse mémorisée jusqu'à expiration.
 
@@ -4153,7 +4758,7 @@ Clés d'idempotence des requêtes d'écriture de l'API, avec réponse mémorisé
 
 - `api_idempotency_keys_expiry_idx` : `CREATE INDEX api_idempotency_keys_expiry_idx ON public.api_idempotency_keys USING btree (expires_at)`
 
-### data_requests
+#### data_requests
 
 Demandes d'exercice de droits sur les données personnelles avec échéance de traitement.
 
@@ -4186,7 +4791,7 @@ Demandes d'exercice de droits sur les données personnelles avec échéance de t
 - `data_requests_open_idx` : `CREATE INDEX data_requests_open_idx ON public.data_requests USING btree (due_at) WHERE (status = ANY (ARRAY['received'::text, 'in_progress'::text]))`
 - `data_requests_user_idx` : `CREATE INDEX data_requests_user_idx ON public.data_requests USING btree (user_id)`
 
-### retention_policies
+#### retention_policies
 
 Durées de conservation par classe de données. Aucune durée n'est inventée : une politique n'est applicable qu'une fois confirmée.
 
@@ -4215,7 +4820,7 @@ Durées de conservation par classe de données. Aucune durée n'est inventée : 
 - `retention_policies_confirmed_complete` : `CHECK (((confirmed_at IS NULL) OR ((retention_period IS NOT NULL) AND (legal_basis IS NOT NULL))))`
 - `retention_policies_data_class_check` : `CHECK ((data_class ~ '^[a-z0-9_.]+$'::text))`
 
-### state_transitions
+#### state_transitions
 
 Transitions d'état autorisées par entité. Source unique des machines à états appliquées par trigger.
 
@@ -4224,6 +4829,35 @@ Transitions d'état autorisées par entité. Source unique des machines à état
 | `entity`     | text | non  |        | PK   | Technique   | Entité dont l'état change, par exemple invoice ou declaration_case. |
 | `from_state` | text | non  |        | PK   | Technique   | État de départ de la transition autorisée.                          |
 | `to_state`   | text | non  |        | PK   | Technique   | État d'arrivée de la transition autorisée.                          |
+
+### Types (énumérations)
+
+| Type                   | Valeurs                                               | Description                                                           |
+| ---------------------- | ----------------------------------------------------- | --------------------------------------------------------------------- |
+| `actor_type`           | `user`, `system`, `support`, `external_system`, `app` | Énumération actor type : user, system, support, external_system, app. |
+| `audit_outcome`        | `success`, `denied`, `failure`                        | Énumération audit outcome : success, denied, failure.                 |
+| `delivery_status`      | `queued`, `sent`, `failed`, `cancelled`               | Énumération delivery status : queued, sent, failed, cancelled.        |
+| `notification_channel` | `in_app`, `email`, `sms`, `push`                      | Énumération notification channel : in_app, email, sms, push.          |
+| `ticket_priority`      | `low`, `normal`, `high`                               | Énumération ticket priority : low, normal, high.                      |
+| `ticket_status`        | `open`, `waiting_user`, `resolved`                    | Énumération ticket status : open, waiting_user, resolved.             |
+
+## Fonctions transverses et utilitaires de base de données
+
+### Fonctions
+
+| Nom                        | Arguments                                                                                     | Retour    | Appelable (backend) | Utilisée par (triggers)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Description                                                                                                            |
+| -------------------------- | --------------------------------------------------------------------------------------------- | --------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `app_organization_ids`     | `—`                                                                                           | `uuid[]`  | Oui                 | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Organisations accessibles dans le contexte applicatif (paramètre app.organization_ids), base de la sécurité par ligne. |
+| `app_user_id`              | `—`                                                                                           | `uuid`    | Oui                 | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Identifiant de l'utilisateur du contexte applicatif (paramètre app.user_id).                                           |
+| `audit_digest`             | `p audit_events, p_prev bytea`                                                                | `bytea`   | Oui                 | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Calcule l'empreinte d'une ligne d'audit à partir de la précédente.                                                     |
+| `audit_events_chain`       | `—`                                                                                           | `trigger` | Non (trigger)       | `audit_events_chain_insert`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Chaîne chaque nouvelle ligne d'audit à la précédente sous verrou.                                                      |
+| `bump_row_version`         | `—`                                                                                           | `trigger` | Non (trigger)       | `accounting_entries_row_version`, `business_parties_row_version`, `declaration_cases_row_version`, `invoices_row_version`, `organizations_row_version`                                                                                                                                                                                                                                                                                                                                                       | Incrémente la version de ligne à chaque modification pour la détection de conflit hors connexion.                      |
+| `enforce_state_transition` | `—`                                                                                           | `trigger` | Non (trigger)       | `account_plans_transition`, `accounting_entries_transition`, `app_installations_transition`, `app_listings_transition`, `declaration_cases_transition`, `import_batches_transition`, `invoice_payments_transition`, `invoices_transition`, `journal_entries_transition`, `organizations_verification_transition`, `payment_attempts_transition`, `payroll_runs_transition`, `support_tickets_transition`, `tax_rule_sets_transition`                                                                         | Refuse un changement d'état absent de la table state_transitions.                                                      |
+| `next_sequence_value`      | `p_organization uuid, p_key text, p_year integer`                                             | `bigint`  | Oui                 | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Retourne le prochain numéro d'une séquence par organisation, clé et année, sans doublon en cas d'appels simultanés.    |
+| `publish_domain_event`     | `p_organization uuid, p_topic text, p_aggregate_type text, p_aggregate_id uuid, p_data jsonb` | `uuid`    | Oui                 | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Publie un événement métier dans la file transactionnelle et prépare une livraison par abonnement actif.                |
+| `reject_mutation`          | `—`                                                                                           | `trigger` | Non (trigger)       | `advance_applications_append_only`, `app_installation_events_append_only`, `audit_events_no_truncate`, `audit_events_no_update`, `credit_note_applications_append_only`, `declaration_events_append_only`, `exchange_rates_append_only`, `integration_exchanges_append_only`, `organization_verifications_append_only`, `payment_receipts_append_only`, `support_ticket_messages_append_only`, `tax_calculation_entries_append_only`, `tax_calculations_append_only`, `user_consents_append_only`            | Refuse toute modification ou suppression : sert aux tables en ajout seul.                                              |
+| `set_updated_at`           | `—`                                                                                           | `trigger` | Non (trigger)       | `accounting_entries_set_updated_at`, `app_listings_set_updated_at`, `business_parties_set_updated_at`, `catalog_items_set_updated_at`, `declaration_cases_set_updated_at`, `integration_connections_set_updated_at`, `integration_subscriptions_set_updated_at`, `invoices_set_updated_at`, `metafield_values_set_updated_at`, `organizations_set_updated_at`, `product_attribute_definitions_set_updated_at`, `product_categories_set_updated_at`, `support_tickets_set_updated_at`, `users_set_updated_at` | Met à jour updated_at à chaque modification.                                                                           |
+| `verify_audit_chain`       | `—`                                                                                           | `bigint`  | Oui                 | —                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Parcourt le journal d'audit et retourne l'identifiant de la première ligne altérée, ou NULL.                           |
 
 ## Vues
 
@@ -4250,6 +4884,10 @@ Recettes et dépenses validées par mois. Les écritures corrigées sont exclues
 ### v_obligations_overview
 
 Obligations avec dossier lié, jours avant échéance et indicateur de retard. Les libellés comme échéance proche relèvent de l'interface.
+
+### v_public_catalog_items
+
+Projection publique des articles actifs des organisations publiées sur la marketplace, avec images et attributs agrégés.
 
 ### v_public_organizations
 

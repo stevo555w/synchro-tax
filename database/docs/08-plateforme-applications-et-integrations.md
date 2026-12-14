@@ -24,7 +24,32 @@
 | Rate limits                          | `api_rate_limit_policies` (configuration, application dans l'API ou Redis)                                                                                 |
 | Passerelles de paiement installables | `app_listings.kind = 'connector'` rattaché à `integration_providers`                                                                                       |
 
-Les connexions d'intégration peuvent appartenir à une organisation (`integration_connections.organization_id`) : un jeton d'accès à une API fiscale est propre au contribuable, comme le compte marchand mobile money.
+Depuis la migration `20261019000023_integration_addons.sql`, `integration_connections` est une ressource de plateforme : `organization_id` et `owner_contact` ont été supprimés. Une connexion est rattachée à un fournisseur par `provider_id`; ses capacités, son état de santé et ses journaux dépendent ensuite de cette connexion. Les secrets ne sont jamais stockés en clair dans la table : `secret_reference` pointe vers Supabase Vault.
+
+Les ressources organisationnelles sont `integration_subscriptions` (clé `organization_id`) et les lignes de `integration_routes` dont `route_scope = 'organization'`. Les routes `platform` et `country` sont administrées à l’échelle de la plateforme. Les échanges et événements entrants ne portent pas d’`organization_id` : ils restent dans l’observabilité plateforme et se consultent sous leur connexion parente.
+
+### 2.1 Portée des ressources et navigation
+
+| Ressource                      | Portée DB                                                                              | Parent et navigation UI prévue                                                                      |
+| ------------------------------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `integration_providers`        | Plateforme                                                                             | `/admin/integrations/providers`                                                                     |
+| `integration_capability_types` | Référentiel plateforme                                                                 | `/admin/integrations/capability-types`                                                              |
+| `integration_connections`      | Plateforme, `provider_id` facultatif                                                   | `/admin/integrations/providers/{providerId}/connections/{connectionId}`                             |
+| `integration_plans`            | Plateforme, `provider_id` obligatoire                                                  | `/admin/integrations/providers/{providerId}/plans/{planId}`                                         |
+| `integration_capabilities`     | Plateforme, `connection_id` obligatoire                                                | `/admin/integrations/providers/{providerId}/connections/{connectionId}/capabilities/{capabilityId}` |
+| `integration_health`           | Plateforme, une ligne par capacité                                                     | Sous la capacité : `.../capabilities/{capabilityId}/health`                                         |
+| `integration_exchanges`        | Journal plateforme append-only, `connection_id` obligatoire                            | Sous la connexion : `.../connections/{connectionId}/exchanges`                                      |
+| `integration_inbound_events`   | Journal plateforme, `connection_id` obligatoire; le traitement met à jour son résultat | Sous la connexion : `.../connections/{connectionId}/inbound-events`                                 |
+| `integration_routes`           | Portée encodée par `route_scope` et les colonnes d’organisation/pays                   | Admin pour plateforme/pays; `/o/{organizationId}/services/priorities` pour une organisation         |
+| `integration_subscriptions`    | Organisation, `organization_id` obligatoire                                            | `/o/{organizationId}/services/subscriptions`                                                        |
+
+Les chemins d’interface reflètent cette hiérarchie. Les pages de connexion, capacité, plan, échange, événement et état de santé conservent les identifiants de leurs parents; une route organisationnelle ne doit jamais donner accès aux connexions ou journaux globaux.
+
+**Avant d’activer l’API :** réconcilier la RLS avec cette portée. La migration 0023 supprime
+`integration_connections.organization_id` (et ses politiques dépendantes), ne crée qu’une politique
+de lecture des plans actifs, et la politique d’écriture des routes ne couvre que les routes propres
+aux organisations. Les écritures plateforme/pays et la lecture/écriture des connexions exigent des
+politiques explicites et des tests de permissions.
 
 ## 3. Principe « API réelle d'abord, repli ensuite »
 

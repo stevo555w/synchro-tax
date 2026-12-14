@@ -1,315 +1,336 @@
 /**
- * Rôle : Cas d'usage « inviter un membre / client / fournisseur ».
+ * Rôle : Cas d'usage « inviter un membre/client/fournisseur » dans une
+ * organisation. Orchestre la création d'une ligne `invitations` avec
+ * un jeton opaque HMAC-SHA256, retourne le jeton **en clair une seule
+ * fois** au client pour qu'il le transmette au destinataire.
  *
- * Orchestre — en **une seule transaction** (implicite via les méthodes du
- * repository qui partagent la RLS de `ctx`) :
+ * ⚠️ **Le jeton brut n'est JAMAIS persisté** — seul son hash HMAC-SHA256
+ *    (`tokenHash`, 64 chars hex) est stocké dans `invitations.token_hash`
+ *    (colonne UNIQUE). Le jeton en clair est retourné une seule fois
+ *    dans `CreateInvitationResponse.token` — dernière occasion de le
+ *    transmettre au destinataire. `PreviewInvitationUseCase` recalcule
+ *    le même hash pour lookup (algorithme symétrique, même secret
+ *    `fastapi.hmacSecret`).
  *
- *   1. Validation cross-org : l'`organizationId` doit être dans
- *      `ctx.organizationIds` (défense en profondeur — `OrganizationGuard`
- *      a déjà filtré au niveau HTTP).
- *   2. Si `kind='staff'` → validation que `roleId` est utilisable par cette
- *      organisation (rôle système OU rôle custom de l'org).
- *   3. Anti-doublon : refuse une seconde invitation en attente pour le
- *      même contact dans la même organisation.
- *   4. Génération d'un jeton opaque (32 octets aléatoires) + calcul de son
- *      HMAC-SHA256 (seul le hash est persisté).
- *   5. INSERT de l'invitation.
- *   6. Retour du **jeton en clair** — dernière et unique occasion pour
- *      l'appelant de le communiquer au destinataire (notification email /
- *      SMS / lien à copier).
+ * ⚠️ **Format du jeton** :
  *
- * ⚠️ **Aucun audit `audit_events` écrit ici** — l'`AuditInterceptor`
- *    (intercepteur HTTP global) trace déjà la requête avec `action`,
- *    `object_type` et `object_id` (posé par le controller via
- *    `request.context.auditObjectId`). Ajouter une ligne manuelle créerait
- *    un doublon.
+ *   `inv_<43-base64url>`
+ *     └ 4  └ 43
+ *
+ *   - `inv_` : préfixe distinctif (permet de distinguer un jeton
+ *     d'invitation d'un jeton de session `guc_…` dans les logs).
+ *   - `random32` : 32 octets aléatoires → 43 caractères base64url
+ *     → 256 bits d'entropie.
+ *   - **Pas d'HMAC embarqué** dans le jeton (contrairement aux jetons
+ *     de session) : la lookup se fait par re-calcul HMAC-SHA256(token)
+ *     côté `PreviewInvitationUseCase` / `AcceptInvitationUseCase`, pas
+ *     par auto-vérification. Un jeton altéré produit un hash différent
+ *     → absent de `invitations.token_hash` → 404.
+ *
+ * ⚠️ **Anti-doublon** : refuse (409 `invitations.duplicate_pending`)
+ *    si une invitation **pending** existe déjà pour le même couple
+ *    `(email | téléphone, organisation)` — indépendamment du `kind`.
+ *    Une invitation expirée ou consommée (acceptée/révoquée) ne bloque
+ *    pas la création d'une nouvelle.
+ *
+ * ⚠️ **Validation rôle (`kind='staff'`)** :
+ *    - `roleId` DOIT référencer un rôle **scope=organization** de cette
+ *      organisation OU un rôle **système** (`is_system=TRUE`,
+ *      `organization_id=NULL`). Vérifié via `findRoleInOrg`.
+ *    - Un rôle **scope=platform** est refusé (400
+ *      `invitations.platform_role_forbidden`) — les rôles plateforme
+ *      ne s'attribuent pas via access_grants.
+ *    - `roleId` absent → 400 (défense, déjà vérifié par Zod).
+ *
+ * ⚠️ **Validation `kind='customer'|'supplier'`** : `roleId` DOIT être
+ *    `null` (CHECK DB `invitations_role_kind`). Défense : 400 si
+ *    `roleId` fourni avec un `kind` non-staff.
+ *
+ * ⚠️ **Organisation fermée** : refuse (404) si `closed_at IS NOT NULL`.
+ *    Un client/fournisseur ne peut pas s'inscrire à une organisation
+ *    fermée ; un staff non plus.
+ *
+ * ⚠️ **Non transactionnel entre INSERT + réponse** : si `create` échoue
+ *    (contrainte DB, panne), le client reçoit une erreur mais aucune
+ *    invitation n'existe — c'est voulu (pas de rollback partiel à
+ *    gérer).
+ *
+ * ⚠️ **`previewUrl`** : `{web.publicUrl}/fr/invitations/{token}`.
+ *    Lien prêt-à-cliquer pour l'email/SMS/WhatsApp envoyé au
+ *    destinataire. Le `fr` est le défaut — un futur `inviteeLocale`
+ *    sur `InvitationsRow` permettra de localiser.
  *
  * Dépend de :
- *   - `../invitations/invitations.repository.ts`
- *   - `../../../config/configuration.ts` (`fastapi.hmacSecret`,
+ *   - `../invitations/invitations.repository.ts` (`create`,
+ *     `findPendingByOrgAndContact`, `findRoleInOrg`)
+ *   - `../organizations/organizations.repository.ts` (`findById` —
+ *     vérif `closed_at`)
+ *   - `../invitations/invitations.dto.ts` (`CreateInvitationsDto`,
+ *     `CreateInvitationResponse` — import direct depuis la source)
+ *   - `../../../common/decorators/current-context.decorator.ts`
+ *     (`RequestContext`)
+ *   - `../../../config/configuration.ts` (`AppConfiguration`)
+ *   - `@nestjs/config` (`ConfigService` — `fastapi.hmacSecret`,
  *     `web.publicUrl`)
  *   - `node:crypto` (`createHmac`, `randomBytes`)
- *   - `../../../database/tenant-context.ts` (type `TenantContext`)
  *
- * Ressources DB touchées : `invitations` (via repository), `roles`
- * (lecture seule, via `findRoleInOrg`).
+ * Ressources DB touchées : `invitations` (INSERT + SELECT pending +
+ *   SELECT role), `organizations` (SELECT closed_at), `roles` (via
+ *   `findRoleInOrg`).
  *
- * À respecter :
- *   - **Idempotence** : garantie en amont par `IdempotencyInterceptor` sur
- *     la route POST. Au niveau use-case, la protection anti-doublon
- *     (contact + org) couvre le cas « même contact invité deux fois à
- *     quelques heures d'intervalle » — différent de l'idempotence HTTP.
- *   - **Ne jamais retourner `tokenHash`** — le hash ne sort jamais du
- *     service.
- *   - **`token` retourné en clair une seule fois** — aucune API ne permet
- *     de le récupérer ensuite.
- *   - **Refus des rôles hors org** — la sécurité multi-tenant impose de
- *     vérifier `role.organization_id ∈ {null, organizationId}`.
- *   - **Erreurs typées** — `ForbiddenException`, `NotFoundException`,
- *     `BadRequestException`, `ConflictException`. `ProblemDetailsFilter`
- *     convertit en RFC 9457.
- *
- * Migrations d'origine : 0003_organizations_access, 0024_organization_marketplace
+ * Migrations d'origine :
+ *   - `0003_organizations_access`
+ *   - `0024_organization_marketplace`
  */
 
 import {
   BadRequestException,
   ConflictException,
-  ForbiddenException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomBytes } from 'node:crypto';
 
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
 import type { AppConfiguration } from '../../../config/configuration';
-import type { TenantContext } from '../../../database/tenant-context';
-import {
-  INVITATION_KINDS,
-  type InvitationKind,
+import type {
+  CreateInvitationResponse,
+  CreateInvitationsDto,
 } from '../invitations/invitations.dto';
-import {
-  InvitationsRepository,
-  type InvitationsRow,
-} from '../invitations/invitations.repository';
+import { InvitationsRepository } from '../invitations/invitations.repository';
+import { OrganizationsRepository } from '../organizations.repository';
 
 // ══════════════════════════════════════════════════════════════════════════════
-// TYPES
+// CONSTANTES
 // ══════════════════════════════════════════════════════════════════════════════
 
 /**
- * Entrée de `execute()`. Aligné sur `CreateInvitationsDto` (Zod validé côté
- * controller) — le use-case reçoit les données déjà validées.
+ * Préfixe du jeton d'invitation. Distinctif du préfixe `guc_` des
+ * jetons de session — un `inv_…` dans un log indique immédiatement le
+ * type de jeton.
  */
-export interface InviteMemberInput {
-  invitationKind: InvitationKind;
-  inviteeEmail?: string;
-  inviteePhone?: string;
-  roleId?: string | null;
-  periodFrom?: string | null;
-  periodTo?: string | null;
-  /** TTL en secondes. Défaut Zod : 7 jours (604800). */
-  expiresInSeconds: number;
-}
+const TOKEN_PREFIX = 'inv_';
 
 /**
- * Résultat de `execute()`.
- *
- * ⚠️ `token` est **exposé en clair une seule fois** — l'appelant (controller)
- *    doit le transmettre au client qui l'enverra par notification (email,
- *    SMS) ou l'affichera (copier-coller). Aucune API ne permet de le
- *    récupérer à nouveau.
+ * Taille du secret aléatoire — 32 octets = 256 bits d'entropie (même
+ * niveau que les jetons de session).
  */
-export interface InviteMemberResult {
-  invitationId: string;
-  organizationId: string;
-  kind: InvitationKind;
-  inviteeEmail: string | null;
-  inviteePhone: string | null;
-  expiresAt: string;
-  /** ⚠️ Jeton en clair — à usage unique côté client. */
-  token: string;
-  /** URL de prévisualisation — prête à envoyer par notification. */
-  previewUrl: string;
-}
+const RANDOM_BYTES = 32;
 
-// ══════════════════════════════════════════════════════════════════════════════
-// USE-CASE
-// ══════════════════════════════════════════════════════════════════════════════
+/**
+ * Longueur minimale du secret HMAC. Refus de démarrer si
+ * `fastapi.hmacSecret` est plus court — fail-fast.
+ */
+const MIN_HMAC_SECRET_LENGTH = 32;
+
+/**
+ * Langue par défaut dans `previewUrl` — le français est la langue
+ * principale de la CEMAC (`countries.default_locale` pour le Cameroun,
+ * le Gabon, etc.).
+ */
+const DEFAULT_LOCALE = 'fr';
 
 @Injectable()
 export class InviteMemberUseCase {
   private readonly logger = new Logger(InviteMemberUseCase.name);
-  private readonly hmacSecret: string;
+  private readonly hmacSecret: Buffer;
   private readonly webPublicUrl: string;
 
+  /**
+   * @param invitations Repo `invitations` (create + anti-doublon + role)
+   * @param orgs        Repo `organizations` (vérif `closed_at`)
+   * @param config      `ConfigService` typé — `fastapi.hmacSecret` et
+   *                    `web.publicUrl` requis au boot.
+   * @throws Error au démarrage si :
+   *         - `fastapi.hmacSecret` absent ou < 32 caractères
+   *         - `web.publicUrl` absent ou vide
+   */
   constructor(
-    private readonly repo: InvitationsRepository,
+    private readonly invitations: InvitationsRepository,
+    private readonly orgs: OrganizationsRepository,
     config: ConfigService<AppConfiguration, true>,
   ) {
-    this.hmacSecret = config.get('fastapi.hmacSecret', { infer: true });
-    if (!this.hmacSecret || this.hmacSecret.length < 32) {
+    const hmac = config.get('fastapi.hmacSecret', { infer: true });
+    if (typeof hmac !== 'string' || hmac.length < MIN_HMAC_SECRET_LENGTH) {
       throw new Error(
-        '[invite-member] SERVICE_HMAC_SECRET absent ou < 32 caractères.',
+        '[invite-member] SERVICE_HMAC_SECRET (fastapi.hmacSecret) ' +
+          'requis (≥ 32 caractères). Générer avec ' +
+          '`openssl rand -base64 48` et le placer dans apps/api/.env.',
       );
     }
-    this.webPublicUrl = config.get('web.publicUrl', { infer: true });
+    this.hmacSecret = Buffer.from(hmac, 'utf-8');
+
+    const url = config.get('web.publicUrl', { infer: true });
+    if (typeof url !== 'string' || url.length === 0) {
+      throw new Error(
+        '[invite-member] WEB_PUBLIC_URL (web.publicUrl) requis pour ' +
+          'construire le previewUrl des invitations.',
+      );
+    }
+    // Strip trailing slash(es) pour éviter les doubles slashes dans les
+    // URLs générées (`https://guc.cm//invitations/...`).
+    this.webPublicUrl = url.replace(/\/+$/, '');
+
+    this.logger.log(
+      `InviteMemberUseCase initialisé (HMAC-SHA256, random=${RANDOM_BYTES * 8}b, webUrl=${this.webPublicUrl})`,
+    );
   }
 
   /**
-   * Exécute le cas d'usage.
+   * Crée une invitation et retourne le jeton **en clair une seule fois**.
    *
-   * @param ctx            Contexte tenant — `ctx.userId` doit être non-null
-   *                       (invité par un compte authentifié).
-   * @param organizationId Organisation cible (extraite du path par le
-   *                       controller, jamais du body).
-   * @param input          Données validées par `CreateInvitationsSchema`.
-   * @throws ForbiddenException (403) si l'org n'est pas dans
-   *         `ctx.organizationIds` ou si `ctx.userId` est null.
-   * @throws BadRequestException (400) si `kind` incohérent avec `roleId`.
-   * @throws NotFoundException (404) si le rôle fourni n'existe pas / n'est
-   *         pas utilisable par cette organisation.
-   * @throws ConflictException (409) si une invitation en attente existe
-   *         déjà pour ce contact dans cette organisation.
+   * Séquence :
+   *   1. Garde-fous contexte (`organizationId` + `userId`).
+   *   2. Vérif organisation existe et non fermée (`closed_at IS NULL`).
+   *   3. Défense `kind ↔ roleId` (Zod l'a déjà validé).
+   *   4. Pour `kind='staff'` : valider le rôle via `findRoleInOrg`.
+   *   5. Anti-doublon : `findPendingByOrgAndContact`.
+   *   6. Générer jeton + hash HMAC.
+   *   7. INSERT via `invitations.create`.
+   *   8. Retourner le DTO avec `token` (unique fois) + `previewUrl`.
+   *
+   * @param ctx Contexte tenant (`organizationId` + `userId` requis)
+   * @param dto Champs validés par Zod au contrôleur (`kind`, contacts,
+   *            roleId, période, TTL)
+   * @returns `{ invitationId, token, previewUrl, … }` — `token` est la
+   *          SEULE opportunité de le transmettre au destinataire
+   *
+   * @throws InternalServerErrorException (500) si `organizationId` ou
+   *         `userId` absent (bug de câblage)
+   * @throws NotFoundException (404) si l'organisation est introuvable
+   *         ou fermée, ou si le rôle est introuvable pour `kind='staff'`
+   * @throws BadRequestException (400) si `kind='staff'` sans `roleId`,
+   *         `kind != 'staff'` avec `roleId`, ou rôle `platform`
+   * @throws ConflictException (409) si une invitation pending existe
+   *         déjà pour ce contact dans cette organisation
    */
   async execute(
-    ctx: TenantContext,
-    organizationId: string,
-    input: InviteMemberInput,
-  ): Promise<InviteMemberResult> {
-    // ── 1. Garde-fou multi-tenant ────────────────────────────────────────
+    ctx: RequestContext,
+    dto: CreateInvitationsDto,
+  ): Promise<CreateInvitationResponse> {
+    // ── 1. Garde-fous contexte ────────────────────────────────────────
+    const orgId = this.requireOrgId(ctx);
     if (!ctx.userId) {
-      throw new ForbiddenException({
-        type: 'https://guc.cm/errors/auth-required',
-        title: 'Authentification requise',
-        status: 403,
-        code: 'auth.required',
-      });
+      throw new InternalServerErrorException(
+        'InviteMemberUseCase : userId manquant (SessionGuard ?)',
+      );
     }
-    if (!ctx.organizationIds.includes(organizationId)) {
-      // Redondant avec `OrganizationGuard` — défense en profondeur pour les
-      // appels directs (workers, tests).
-      throw new ForbiddenException({
-        type: 'https://guc.cm/errors/forbidden',
-        title: 'Organisation inaccessible',
-        status: 403,
-        code: 'organizations.not_member',
+
+    // ── 2. Vérif organisation (existe + non fermée) ───────────────────
+    const org = await this.orgs.findById(ctx, orgId);
+    if (!org) {
+      throw new NotFoundException({
+        type: 'https://guc.cm/errors/not-found',
+        title: 'Organisation introuvable',
+        status: 404,
+        detail: 'Aucune organisation active ne correspond à cet identifiant.',
+        code: 'organizations.not_found_or_closed',
       });
     }
 
-    // ── 2. Cohérence kind ↔ roleId ───────────────────────────────────────
-    if (input.invitationKind === 'staff' && !input.roleId) {
+    // ── 3. Défense kind ↔ roleId (Zod l'a déjà validé au contrôleur) ──
+    const isStaff = dto.invitationKind === 'staff';
+    if (isStaff && !dto.roleId) {
       throw new BadRequestException({
         type: 'https://guc.cm/errors/bad-request',
         title: 'Rôle requis',
         status: 400,
-        detail: 'Une invitation `staff` exige un `roleId`.',
-        code: 'invitations.missing_role',
+        detail:
+          '`roleId` est obligatoire pour une invitation staff ' +
+          '(CHECK DB invitations_role_kind).',
+        code: 'invitations.role_required_for_staff',
       });
     }
-    if (input.invitationKind !== 'staff' && input.roleId) {
+    if (!isStaff && dto.roleId) {
       throw new BadRequestException({
         type: 'https://guc.cm/errors/bad-request',
         title: 'Rôle interdit',
         status: 400,
         detail:
-          'Une invitation `customer` / `supplier` ne peut pas porter de ' +
-          '`roleId`.',
-        code: 'invitations.unexpected_role',
+          '`roleId` doit être null pour une invitation customer/supplier ' +
+          '(CHECK DB invitations_role_kind).',
+        code: 'invitations.role_forbidden_for_non_staff',
       });
     }
 
-    // ── 3. Validation du rôle dans l'organisation ───────────────────────
-    if (input.invitationKind === 'staff' && input.roleId) {
-      const role = await this.repo.findRoleInOrg(
-        ctx,
-        input.roleId,
-        organizationId,
-      );
+    // ── 4. Validation du rôle pour `kind='staff'` ─────────────────────
+    if (isStaff && dto.roleId) {
+      const role = await this.invitations.findRoleInOrg(ctx, dto.roleId, orgId);
       if (!role) {
         throw new NotFoundException({
           type: 'https://guc.cm/errors/not-found',
           title: 'Rôle introuvable',
           status: 404,
           detail:
-            'Ce rôle n’existe pas ou n’est pas utilisable par cette ' +
-            'organisation.',
-          code: 'roles.not_found',
+            'Ce rôle n’existe pas ou n’est pas utilisable par cette organisation.',
+          code: 'roles.not_found_or_wrong_scope',
         });
       }
       if (role.scopeKind === 'platform') {
-        // Un rôle plateforme (platform_admin, rules_validator, support_agent)
-        // ne s'attribue PAS via une invitation d'organisation.
         throw new BadRequestException({
           type: 'https://guc.cm/errors/bad-request',
           title: 'Rôle plateforme interdit',
           status: 400,
           detail:
-            'Les rôles plateforme s’attribuent via ' +
-            '`/v1/platform/users/:id/roles`, pas via une invitation.',
+            'Les rôles plateforme ne s’attribuent pas via invitations. ' +
+            'Utiliser /v1/platform/users/:id/roles.',
           code: 'invitations.platform_role_forbidden',
         });
       }
     }
 
-    // ── 4. Anti-doublon (même contact, même org, encore en attente) ─────
-    const duplicate = await this.repo.findPendingByOrgAndContact(
+    // ── 5. Anti-doublon : une seule invitation pending par contact ────
+    const pending = await this.invitations.findPendingByOrgAndContact(
       ctx,
-      organizationId,
-      input.inviteeEmail ?? null,
-      input.inviteePhone ?? null,
+      orgId,
+      dto.inviteeEmail ?? null,
+      dto.inviteePhone ?? null,
     );
-    if (duplicate) {
+    if (pending) {
       throw new ConflictException({
         type: 'https://guc.cm/errors/conflict',
-        title: 'Invitation déjà en cours',
+        title: 'Invitation déjà en attente',
         status: 409,
         detail:
-          'Une invitation est déjà en attente pour ce contact dans cette ' +
-          'organisation. Révoquez-la d’abord pour en créer une nouvelle.',
-        code: 'invitations.already_pending',
-        inviteeEmail: duplicate.inviteeEmail,
-        inviteePhone: duplicate.inviteePhone,
-        expiresAt: duplicate.expiresAt.toISOString(),
-      } as Record<string, unknown>);
+          'Une invitation en attente existe déjà pour ce contact. ' +
+          'La révoquer avant d’en créer une nouvelle.',
+        code: 'invitations.duplicate_pending',
+      });
     }
 
-    // ── 5. Jeton + hash ──────────────────────────────────────────────────
-    const token = randomBytes(32).toString('base64url'); // ~43 chars, URL-safe
-    const tokenHash = this.hashToken(token);
+    // ── 6. Génération jeton + hash HMAC ───────────────────────────────
+    const token = this.generateToken();
+    const tokenHash = this.hash(token);
 
-    // ── 6. INSERT ────────────────────────────────────────────────────────
-    const invitation = await this.repo.create(ctx, {
-      organizationId,
-      invitationKind: input.invitationKind,
-      inviteeEmail: input.inviteeEmail ?? null,
-      inviteePhone: input.inviteePhone ?? null,
-      roleId: input.roleId ?? null,
-      periodFrom: input.periodFrom ?? null,
-      periodTo: input.periodTo ?? null,
+    // ── 7. Calcul de l'expiration (Zod garantit expiresInSeconds défini) ─
+    const expiresAt = new Date(Date.now() + dto.expiresInSeconds * 1000);
+
+    // ── 8. INSERT invitation ──────────────────────────────────────────
+    const row = await this.invitations.create(ctx, {
+      organizationId: orgId,
+      invitationKind: dto.invitationKind,
+      inviteeEmail: dto.inviteeEmail ?? null,
+      inviteePhone: dto.inviteePhone ?? null,
+      roleId: dto.roleId ?? null,
+      periodFrom: dto.periodFrom ?? null,
+      periodTo: dto.periodTo ?? null,
       tokenHash,
       invitedBy: ctx.userId,
-      expiresInSeconds: input.expiresInSeconds,
+      expiresAt,
     });
 
+    // ── 9. Construction du previewUrl ─────────────────────────────────
+    const previewUrl = this.buildPreviewUrl(token);
+
     this.logger.log(
-      `Invitation créée (id=${invitation.id}, org=${organizationId}, ` +
-        `kind=${input.invitationKind}, ` +
-        `invitee=${this.maskContact(input.inviteeEmail, input.inviteePhone)})`,
+      `Invitation créée (id=${row.id}, kind=${dto.invitationKind}, ` +
+        `org=${orgId}, invitedBy=${ctx.userId}, expiresAt=${expiresAt.toISOString()})`,
     );
 
-    // ── 7. Réponse ───────────────────────────────────────────────────────
-    const previewUrl = `${this.webPublicUrl}/invitations/${token}`;
-    return this.toResult(invitation, token, previewUrl);
-  }
-
-  // ══════════════════════════════════════════════════════════════════════════
-  // INTERNES
-  // ══════════════════════════════════════════════════════════════════════════
-
-  /**
-   * HMAC-SHA256 hex du jeton. **Seul le hash est persisté** — le jeton brut
-   * n'apparaît nulle part en DB. Le même hash est recalculé côté
-   * `PreviewInvitationUseCase` / `AcceptInvitationUseCase` pour la recherche.
-   *
-   * ⚠️ HMAC (et pas SHA-256 pur) : même en cas de fuite de la table
-   *    `invitations`, un attaquant ne peut pas brute-forcer les jetons
-   *    (32 octets aléatoires) sans `SERVICE_HMAC_SECRET`.
-   */
-  private hashToken(token: string): string {
-    return createHmac('sha256', this.hmacSecret).update(token).digest('hex');
-  }
-
-  /**
-   * Mappe `InvitationsRow` → `InviteMemberResult`. `tokenHash` et
-   * `invitedBy` ne sortent pas du service.
-   */
-  private toResult(
-    row: InvitationsRow,
-    token: string,
-    previewUrl: string,
-  ): InviteMemberResult {
+    // ── 10. Réponse (token EN CLAIR — dernière occasion) ──────────────
     return {
       invitationId: row.id,
       organizationId: row.organizationId,
@@ -322,18 +343,74 @@ export class InviteMemberUseCase {
     };
   }
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // INTERNES
+  // ══════════════════════════════════════════════════════════════════════════
+
   /**
-   * Masque partiellement le contact pour le log (jamais en clair dans les
-   * logs — les coordonnées sont des données personnelles RGPD).
+   * Garde défensive : `organizationId` doit être posé par
+   * `OrganizationGuard`. Son absence est un bug de câblage → 500.
+   *
+   * @throws InternalServerErrorException
    */
-  private maskContact(email?: string, phone?: string): string {
-    if (email) {
-      const [local, domain] = email.split('@');
-      return `${local.slice(0, 2)}***@${domain}`;
+  private requireOrgId(ctx: RequestContext): string {
+    if (!ctx.organizationId) {
+      throw new InternalServerErrorException(
+        'InviteMemberUseCase : organizationId manquant. ' +
+          'Le contrôleur doit être protégé par @UseGuards(OrganizationGuard).',
+      );
     }
-    if (phone) {
-      return `${phone.slice(0, 3)}•••${phone.slice(-2)}`;
-    }
-    return '∅';
+    return ctx.organizationId;
+  }
+
+  /**
+   * Génère un jeton d'invitation opaque (`inv_<43-chars-base64url>`).
+   *
+   * 32 octets aléatoires → base64url → 43 caractères. Préfixe `inv_`
+   * pour distinguer visuellement des jetons de session `guc_…` dans
+   * les logs et le support.
+   *
+   * ⚠️ Le jeton est un **secret porteur** : quiconque le possède peut
+   *    consommer l'invitation. Il ne doit être transmis qu'au
+   *    destinataire légitime (email/SMS/WhatsApp).
+   */
+  private generateToken(): string {
+    return `${TOKEN_PREFIX}${randomBytes(RANDOM_BYTES).toString('base64url')}`;
+  }
+
+  /**
+   * Calcule le hash HMAC-SHA256 hex d'un jeton.
+   *
+   * **Doit être identique** à `PreviewInvitationUseCase.hash()` et
+   * `AcceptInvitationUseCase.hash()` — même algorithme
+   * (`HMAC-SHA256`), même secret (`fastapi.hmacSecret`). Sinon la
+   * lookup de l'invitation par jeton échouerait systématiquement.
+   *
+   * Différence avec `SessionTokenService.hash()` :
+   *   - `SessionTokenService` : `SHA-256(token)` simple (pas de HMAC —
+   *     le jeton embarque déjà un HMAC auto-vérifiable).
+   *   - `InviteMemberUseCase` : `HMAC-SHA256(token, secret)` — le jeton
+   *     n'a pas d'HMAC embarqué, la lookup passe par le hash HMAC.
+   *
+   * @param token Jeton complet (`inv_…`)
+   * @returns Hash HMAC-SHA256 hexadécimal (64 caractères)
+   */
+  private hash(token: string): string {
+    return createHmac('sha256', this.hmacSecret)
+      .update(token, 'utf-8')
+      .digest('hex');
+  }
+
+  /**
+   * Construit l'URL de prévisualisation de l'invitation.
+   *
+   * Format : `{webPublicUrl}/{locale}/invitations/{token}`.
+   *
+   * Le `fr` est le défaut. Un futur `inviteeLocale` (à ajouter sur
+   * `InvitationsRow`) permettra de localiser. La route côté frontend
+   * est `/[locale]/invitations/[token]` (voir le plan de réécriture).
+   */
+  private buildPreviewUrl(token: string): string {
+    return `${this.webPublicUrl}/${DEFAULT_LOCALE}/invitations/${token}`;
   }
 }

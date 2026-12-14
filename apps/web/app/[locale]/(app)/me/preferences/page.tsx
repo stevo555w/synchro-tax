@@ -1,33 +1,51 @@
-/**
- * Rôle : Préférences : thème (clair/sombre/système), langue, canaux de notification par type d'événement. Utilise POST /v1/me/preferences + PATCH /v1/me.
- *
- * Dépend de :
- *   - apps/web/features/notifications/api/api.ts
- *   - apps/web/providers/theme-provider.tsx
- *
- * Ressources DB touchées : notification_preferences, users
- *
- * À implémenter :
- *   - export default async function PreferencesPage()
- *
- * À respecter :
- *   - Server Component + îlot client pour le form.
- *   - Le thème est géré par next-themes (déjà monté).
- *   - Ne jamais forcer un thème — respecter defaultTheme=system.
- *
- * Migrations d'origine : 0002_identity, 0019_channels_security
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
-}) {
-  await searchParams;
+import { getTranslations } from 'next-intl/server';
+
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+import { PreferencesSettings } from '@/features/preferences/preferences-settings';
+import type { NotificationPreferenceRecord } from '@/features/notifications/notification-preferences/api';
+import type { NotificationRecord } from '@/features/notifications/notifications/api';
+import { serverHttp } from '@/lib/api/server';
+import { requireSession } from '@/lib/auth/session';
+import type { Locale } from '@/i18n/routing';
+
+export default async function PreferencesPage({ params }: { params: Promise<{ locale: string }> }) {
+  const { locale } = await params;
+  await requireSession(locale);
+  const t = await getTranslations('navigation.sidebar');
+  const [preferences, notifications] = await Promise.all([
+    serverHttp.get<NotificationPreferenceRecord[]>('/v1/me/notification-preferences', {
+      locale: locale as Locale,
+      query: { limit: 200 },
+    }),
+    serverHttp.get<NotificationRecord[]>('/v1/me/notifications', {
+      locale: locale as Locale,
+      query: { limit: 200 },
+    }),
+  ]);
+  const eventTypes = [
+    ...new Set([
+      ...preferences.map((item) => item.event_type),
+      ...notifications.map((item) => item.type),
+    ]),
+  ].sort();
+
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">preferences</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <PageHeader
+        eyebrow={t('account')}
+        title={locale === 'fr' ? 'Préférences' : 'Preferences'}
+        description={
+          locale === 'fr'
+            ? 'Personnalisez votre expérience, votre langue et les notifications de votre compte.'
+            : 'Customize your experience, language, and account notifications.'
+        }
+      />
+      <PreferencesSettings
+        locale={locale}
+        initialPreferences={preferences}
+        eventTypes={eventTypes}
+      />
+    </PageContainer>
   );
 }

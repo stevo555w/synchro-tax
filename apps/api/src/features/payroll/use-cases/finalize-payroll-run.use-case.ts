@@ -16,19 +16,23 @@
  *
  * Migrations d'origine : 0018_commerce_payroll
  */
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import {
+  PayrollRunsRepository,
+  type PayrollRunsRow,
+} from '../payroll-runs/payroll-runs.repository';
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
 
 export interface FinalizePayrollRunInput {
-  // TODO: champs d'entrée
+  id: string;
 }
 
-export interface FinalizePayrollRunResult {
-  // TODO: champs de sortie
-}
+export type FinalizePayrollRunResult = PayrollRunsRow;
 
 /** Cas d'usage `finalize-payroll-run` — transaction unique, audit. */
 @Injectable()
 export class FinalizePayrollRunUseCase {
+  constructor(private readonly runs: PayrollRunsRepository) {}
   /**
    * Exécute le cas d'usage.
    *
@@ -36,9 +40,10 @@ export class FinalizePayrollRunUseCase {
    * @param _input Données d'entrée validées
    */
   async execute(
-    _ctx: unknown,
-    _input: FinalizePayrollRunInput,
+    ctx: RequestContext,
+    input: FinalizePayrollRunInput,
   ): Promise<FinalizePayrollRunResult> {
-    throw new Error('Not implemented: finalize-payroll-run');
+    if (!ctx.permissions.has('payroll.write')) throw new ForbiddenException();
+    return this.runs.finalize(ctx, input.id);
   }
 }

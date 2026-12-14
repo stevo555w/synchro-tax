@@ -9,38 +9,6 @@
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
 
--- Énumération financial account kind : cash, bank, mobile_money, other.
-CREATE TYPE financial_account_kind AS ENUM ('cash','bank','mobile_money','other');
--- Énumération transaction source : manual, import, api, provider.
-CREATE TYPE transaction_source AS ENUM ('manual','import','api','provider');
--- Énumération transaction match status : unmatched, matched, ignored.
-CREATE TYPE transaction_match_status AS ENUM ('unmatched','matched','ignored');
--- Énumération import kind : bank_statement, accounting_entries, parties, invoices.
-CREATE TYPE import_kind AS ENUM ('bank_statement','accounting_entries','parties','invoices');
--- Énumération import status : uploaded, validated, applied, failed, cancelled.
-CREATE TYPE import_status AS ENUM ('uploaded','validated','applied','failed','cancelled');
--- Énumération import row status : accepted, rejected, duplicate.
-CREATE TYPE import_row_status AS ENUM ('accepted','rejected','duplicate');
--- Énumération ledger account kind : asset, liability, equity, income, expense, other.
-CREATE TYPE ledger_account_kind AS ENUM ('asset','liability','equity','income','expense','other');
--- Énumération journal kind : sales, purchases, bank, cash, mobile_money, general, opening,
--- closing.
-CREATE TYPE journal_kind AS ENUM ('sales','purchases','bank','cash','mobile_money','general','opening','closing');
--- Énumération journal entry status : draft, posted, reversed.
-CREATE TYPE journal_entry_status AS ENUM ('draft','posted','reversed');
-
-INSERT INTO state_transitions (entity, from_state, to_state) VALUES
-  ('journal_entry', 'draft', 'posted'),
-  ('journal_entry', 'posted', 'reversed'),
-  ('import_batch', 'uploaded', 'validated'),
-  ('import_batch', 'uploaded', 'failed'),
-  ('import_batch', 'uploaded', 'cancelled'),
-  ('import_batch', 'validated', 'applied'),
-  ('import_batch', 'validated', 'failed'),
-  ('import_batch', 'validated', 'cancelled'),
-  ('account_plan', 'draft', 'validated'),
-  ('account_plan', 'validated', 'retired')
-ON CONFLICT DO NOTHING;
 
 -- Plans comptables (par exemple le référentiel OHADA). Un plan n'est utilisable qu'une fois validé
 -- par une seconde personne avec sa source. Aucun compte n'est chargé : contenu à confirmer avec un

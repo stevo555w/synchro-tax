@@ -1,33 +1,25 @@
 /**
- * Rôle : Contrôleur HTTP de `integration_capability_types` sous /v1/platform/integration-capability-types. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
+ * Rôle : prototype non activé du contrôleur plateforme de `integration_capability_types`.
  *
- * Dépend de :
- *   - apps/api/src/features/integrations/integration-capability-types/integration-capability-types.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
+ * Contrat futur : `GET/POST /v1/platform/integrations/capability-types` et
+ * `GET/PATCH/DELETE /v1/platform/integrations/capability-types/:code`. Le `code` est la clé
+ * primaire textuelle; ce n’est ni un UUID ni une ressource d’organisation.
  *
- * Ressources DB touchées : integration_capability_types
+ * Accès futur : `platform.manage_integrations`. Les types forment le référentiel utilisé par
+ * les capacités configurées sous les connexions. Les routes actuelles du contrôleur ne sont
+ * que des squelettes et le module ne l’enregistre pas.
  *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *   - @Delete(':id') delete
- *
- * À respecter :
- *   - Permission lecture : organization.read · écriture : integrations.manage.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0015_integration_routing
+ * DTO, OpenAPI, pagination, erreurs et tests requis :
+ * `apps/api/src/features/integrations/README.md`. Migration : 0015.
  */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
 import { IntegrationCapabilityTypesService } from './integration-capability-types.service';
@@ -40,7 +32,7 @@ import { OrganizationGuard } from '../../../common/guards/organization.guard';
  * Permissions vérifiées côté serveur (jamais l'UI).
  */
 @ApiTags('integrations/integration-capability-types')
-@Controller('v1/integrations/integration-capability-types')
+@Controller('integrations/integration-capability-types')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class IntegrationCapabilityTypesController {
   constructor(private readonly svc: IntegrationCapabilityTypesService) {}
@@ -55,7 +47,7 @@ export class IntegrationCapabilityTypesController {
   /** Détail par ID. */
   @Get(':id')
   @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
+  async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.svc.findById({} as never, id);
   }
 }

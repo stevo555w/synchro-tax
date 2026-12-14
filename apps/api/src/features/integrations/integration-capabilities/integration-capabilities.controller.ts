@@ -1,33 +1,27 @@
 /**
- * Rôle : Contrôleur HTTP de `integration_capabilities` sous /v1/organizations/:organizationId/integration-capabilities. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
+ * Rôle : prototype non activé du contrôleur plateforme de `integration_capabilities`.
  *
- * Dépend de :
- *   - apps/api/src/features/integrations/integration-capabilities/integration-capabilities.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
+ * Contrat futur : opérations imbriquées sous
+ * `/v1/platform/integrations/providers/:providerId/connections/:connectionId/capabilities`.
+ * Une capacité appartient à une connexion globale et référence un code de
+ * `integration_capability_types`; elle n’est pas possédée par une organisation.
  *
- * Ressources DB touchées : integration_capabilities
+ * Accès futur : `platform.manage_integrations`. Respecter les guards SQL de mode, environnement,
+ * connexion active et accès confirmé. Toute mutation de statut doit réutiliser les use cases
+ * existants. Ce contrôleur n’est pas enregistré dans `IntegrationsModule`; ses chemins actuels
+ * sont des squelettes.
  *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *   - @Delete(':id') delete
- *
- * À respecter :
- *   - Permission lecture : organization.read · écriture : integrations.manage.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0015_integration_routing
+ * DTO, pagination, erreurs, OpenAPI et tests requis :
+ * `apps/api/src/features/integrations/README.md`. Migration : 0015.
  */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
 import { IntegrationCapabilitiesService } from './integration-capabilities.service';
@@ -40,7 +34,7 @@ import { OrganizationGuard } from '../../../common/guards/organization.guard';
  * Permissions vérifiées côté serveur (jamais l'UI).
  */
 @ApiTags('integrations/integration-capabilities')
-@Controller('v1/integrations/integration-capabilities')
+@Controller('integrations/integration-capabilities')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class IntegrationCapabilitiesController {
   constructor(private readonly svc: IntegrationCapabilitiesService) {}
@@ -55,7 +49,7 @@ export class IntegrationCapabilitiesController {
   /** Détail par ID. */
   @Get(':id')
   @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
+  async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.svc.findById({} as never, id);
   }
 }

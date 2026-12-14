@@ -8,7 +8,7 @@ Le schéma est une **proposition** construite sur le cahier de conception v1.0 e
 
 ```text
 database/
-├── migrations/            22 migrations ordonnées (0001 à 0022)
+├── migrations/            26 migrations SQL ordonnées (0001 à 0026)
 │   └── down/              Retour arrière de chaque migration
 ├── seeds/
 │   ├── reference/         Référentiels, permissions, rôles, portées OAuth, transitions d'état

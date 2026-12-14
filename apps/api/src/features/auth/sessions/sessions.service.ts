@@ -39,6 +39,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  UnauthorizedException,
 } from '@nestjs/common';
 
 import { SessionTokenService } from '../../../auth/session-token.service';
@@ -46,9 +47,12 @@ import type { TenantContext } from '../../../database/tenant-context';
 import type {
   ListSessionsQuery,
   RevokeSessionDto,
+  SetCurrentOrganizationDto,
   SessionResponseDto,
 } from './sessions.dto';
 import { SessionsRepository, type SessionRow } from './sessions.repository';
+import { truncateUserAgent } from '../user-agent.js';
+import { MyOrganizationsService } from '../organizations/organizations.service';
 
 /**
  * Entrée de `createForUser()` — appelée par `LoginUseCase`.
@@ -62,6 +66,8 @@ export interface CreateForUserInput {
   userAgent: string | null;
   /** UUID de l'appareil (nullable). */
   deviceId: string | null;
+  /** UUID de l'organisation (nullable). */
+  organizationId: string | null;
   /** TTL absolu de la session (secondes). */
   ttlSeconds: number;
 }
@@ -73,6 +79,7 @@ export class SessionsService {
   constructor(
     private readonly repo: SessionsRepository,
     private readonly sessionToken: SessionTokenService,
+    private readonly myOrganizations: MyOrganizationsService,
   ) {}
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -95,6 +102,136 @@ export class SessionsService {
   ): Promise<SessionResponseDto[]> {
     const rows = await this.repo.listForUser(ctx, userId, query.includeRevoked);
     return rows.map((row) => this.toResponse(row, currentSessionId));
+  }
+
+  /**
+   * Récupère une session précise pour une fiche utilisateur plateforme.
+   *
+   * @param ctx Contexte authentifié de l'administrateur.
+   * @param userId UUID du compte propriétaire.
+   * @param sessionId UUID de la session.
+   * @returns La session sans `token_hash`, ou 404 si elle n'appartient pas au compte.
+   */
+  async findSessionForUser(
+    ctx: TenantContext,
+    userId: string,
+    sessionId: string,
+  ): Promise<SessionResponseDto> {
+    const row = await this.repo.findByIdForUser(ctx, userId, sessionId);
+    if (!row) {
+      throw new NotFoundException({
+        type: 'https://guc.cm/errors/auth-session-not-found',
+        title: 'Session introuvable',
+        status: 404,
+        detail: "Cette session n'existe pas pour cet utilisateur.",
+        code: 'auth.session_not_found',
+      });
+    }
+
+    return this.toResponse(row, null);
+  }
+
+  /**
+   * Enregistre ou désélectionne l'organisation active sur la session
+   * courante. Une sélection est vérifiée contre les accès de l'utilisateur.
+   *
+   * @throws UnauthorizedException si aucune session courante n'est fournie.
+   * @throws NotFoundException si l'organisation est inaccessible ou la
+   *         session n'est plus active.
+   */
+  async setCurrentOrganization(
+    ctx: TenantContext,
+    userId: string,
+    currentSessionId: string | null,
+    input: SetCurrentOrganizationDto,
+  ): Promise<SessionResponseDto> {
+    if (!currentSessionId) {
+      throw new UnauthorizedException({
+        type: 'https://guc.cm/errors/auth-session-required',
+        title: 'Session requise',
+        status: 401,
+        code: 'auth.session_required',
+      });
+    }
+
+    if (input.organizationId !== null) {
+      const organizations = await this.myOrganizations.list(ctx);
+      if (
+        !organizations.items.some(
+          (organization) => organization.id === input.organizationId,
+        )
+      ) {
+        throw new NotFoundException({
+          type: 'https://guc.cm/errors/organization-not-found',
+          title: 'Organisation introuvable',
+          status: 404,
+          code: 'organization.not_found',
+        });
+      }
+    }
+
+    const updated = await this.repo.setCurrentOrganization(
+      ctx,
+      userId,
+      currentSessionId,
+      input.organizationId,
+    );
+    if (!updated) {
+      throw new NotFoundException({
+        type: 'https://guc.cm/errors/auth-session-not-found',
+        title: 'Session ou organisation introuvable',
+        status: 404,
+        detail:
+          'La session courante ou cette organisation n’est plus disponible.',
+        code: 'auth.session_not_found',
+      });
+    }
+    return this.toResponse(updated, currentSessionId);
+  }
+
+  /**
+   * Récupère la préférence d'organisation de l'appareil et l'ignore si
+   * l'utilisateur n'a plus accès à cette organisation.
+   *
+   * @returns L'identifiant accessible, ou `null` sans appareil/préférence.
+   */
+  async findLatestOrganizationForDevice(
+    ctx: TenantContext,
+    userId: string,
+    deviceId: string | null,
+  ): Promise<string | null> {
+    if (!deviceId) return null;
+
+    // Le repository vérifie la préférence et l'accès courant dans la même
+    // transaction RLS. Cela évite une seconde acquisition de connexion pour
+    // vérifier les memberships puis l'état ouvert de l'organisation.
+    return this.repo.findLatestOrganizationForDevice(ctx, userId, deviceId);
+  }
+
+  /**
+   * Récupère la préférence d'organisation à partir de l'identifiant appareil
+   * fourni par le client. Peut s'exécuter en parallèle de la résolution du
+   * device interne pendant un login.
+   */
+  async findLatestOrganizationForClientDevice(
+    ctx: TenantContext,
+    userId: string,
+    clientDeviceId: string | null,
+  ): Promise<string | null> {
+    if (!clientDeviceId) return null;
+
+    return this.repo.findLatestOrganizationForClientDevice(
+      ctx,
+      userId,
+      clientDeviceId,
+    );
+  }
+
+  async countActiveForUser(
+    ctx: TenantContext,
+    userId: string,
+  ): Promise<number> {
+    return this.repo.countActiveForUser(ctx, userId);
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -236,8 +373,9 @@ export class SessionsService {
       userId: input.userId,
       tokenHash,
       ipAddress: input.ipAddress,
-      userAgent: input.userAgent,
+      userAgent: truncateUserAgent(input.userAgent),
       deviceId: input.deviceId,
+      organizationId: input.organizationId,
       expiresAt,
     });
 
@@ -271,6 +409,8 @@ export class SessionsService {
       revokedAt: row.revokedAt?.toISOString() ?? null,
       revocationReason: row.revocationReason,
       deviceId: row.deviceId,
+      organizationId: row.organizationId,
+      taxCountryCode: row.taxCountryCode,
       isCurrent: currentSessionId !== null && row.id === currentSessionId,
     };
   }

@@ -58,14 +58,15 @@ function makeConfig() {
 
 describe('VerificationChallengesService', () => {
   let repo: ReturnType<typeof makeRepo>;
+  let deliveryCipher: { encrypt: ReturnType<typeof vi.fn> };
   let service: VerificationChallengesService;
 
   function makeRepo() {
     return {
       findAllActiveByUser: vi.fn(),
       findActiveByUserAndPurpose: vi.fn(),
-      deleteActiveByUser: vi.fn(),
       create: vi.fn(),
+      createWithDelivery: vi.fn(),
       incrementAttempts: vi.fn(),
       markConsumed: vi.fn(),
       deleteExpired: vi.fn(),
@@ -74,8 +75,16 @@ describe('VerificationChallengesService', () => {
 
   beforeEach(() => {
     repo = makeRepo();
+    deliveryCipher = {
+      encrypt: vi.fn(() => ({
+        ciphertext: 'encrypted',
+        iv: 'iv',
+        authTag: 'tag',
+      })),
+    };
     service = new VerificationChallengesService(
       repo as never,
+      deliveryCipher as never,
       makeConfig() as never,
     );
   });
@@ -85,22 +94,16 @@ describe('VerificationChallengesService', () => {
   // ══════════════════════════════════════════════════════════════════════════
 
   describe('createChallenge', () => {
-    it('supprime les anciens challenges de même purpose puis insère', async () => {
-      repo.deleteActiveByUser.mockResolvedValue(1);
+    it('remplace les anciens challenges actifs et insère un challenge', async () => {
       repo.create.mockResolvedValue(makeChallenge());
 
-      const result = await service.createChallenge(makeCtx(), {
+      const result = await service.create(makeCtx(), {
         userId: 'user-uuid',
         channel: 'email',
         target: 'amina@example.cm',
         purpose: 'signup',
       });
 
-      expect(repo.deleteActiveByUser).toHaveBeenCalledWith(
-        expect.anything(),
-        'user-uuid',
-        'signup',
-      );
       expect(repo.create).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
@@ -111,12 +114,14 @@ describe('VerificationChallengesService', () => {
         }),
       );
       expect(result.challengeId).toBe('challenge-uuid');
+      expect(result.createdAt).toEqual(new Date('2026-06-01T10:00:00Z'));
+      expect(result.expiresAt).toEqual(new Date('2026-06-01T10:10:00Z'));
     });
 
     it('génère un code à 6 chiffres', async () => {
       repo.create.mockResolvedValue(makeChallenge());
 
-      const result = await service.createChallenge(makeCtx(), {
+      const result = await service.create(makeCtx(), {
         userId: 'user-uuid',
         channel: 'email',
         target: 'a@b.cm',
@@ -135,7 +140,7 @@ describe('VerificationChallengesService', () => {
         },
       );
 
-      const { code } = await service.createChallenge(makeCtx(), {
+      const { code } = await service.create(makeCtx(), {
         userId: 'user-uuid',
         channel: 'email',
         target: 'a@b.cm',
@@ -149,6 +154,63 @@ describe('VerificationChallengesService', () => {
     });
   });
 
+  describe('createForDelivery', () => {
+    it('crée le challenge et chiffre le code pour la livraison durable', async () => {
+      const row = makeChallenge();
+      repo.createWithDelivery.mockResolvedValue(row);
+
+      const result = await service.createForDelivery(makeCtx(), {
+        userId: 'user-uuid',
+        channel: 'email',
+        target: 'amina@example.cm',
+        purpose: 'signup',
+      });
+
+      expect(deliveryCipher.encrypt).toHaveBeenCalledWith(
+        expect.stringMatching(/^\d{6}$/),
+      );
+      expect(repo.createWithDelivery).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          userId: 'user-uuid',
+          channel: 'email',
+          target: 'amina@example.cm',
+          purpose: 'signup',
+          codeHash: expect.any(String),
+        }),
+        { ciphertext: 'encrypted', iv: 'iv', authTag: 'tag' },
+        null,
+      );
+      expect(result).toEqual({
+        challengeId: row.id,
+        createdAt: row.createdAt,
+        expiresAt: row.expiresAt,
+      });
+    });
+
+    it('conserve le contexte de reprise dans la demande d’envoi', async () => {
+      repo.createWithDelivery.mockResolvedValue(makeChallenge());
+
+      await service.createForDelivery(makeCtx(), {
+        userId: 'user-uuid',
+        channel: 'email',
+        target: 'amina@example.cm',
+        purpose: 'signup',
+        nextAction: 'password-reset',
+      });
+
+      expect(repo.createWithDelivery).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          purpose: 'signup',
+          ttlSeconds: 600,
+        }),
+        expect.objectContaining({ ciphertext: 'encrypted' }),
+        'password-reset',
+      );
+    });
+  });
+
   // ══════════════════════════════════════════════════════════════════════════
   // verifyChallenge
   // ══════════════════════════════════════════════════════════════════════════
@@ -158,7 +220,7 @@ describe('VerificationChallengesService', () => {
       repo.findAllActiveByUser.mockResolvedValue([]);
 
       await expect(
-        service.verifyChallenge(makeCtx(), 'user-uuid', '123456', ['signup']),
+        service.verify(makeCtx(), 'user-uuid', '123456', ['signup']),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -170,7 +232,7 @@ describe('VerificationChallengesService', () => {
       repo.incrementAttempts.mockResolvedValue(makeChallenge());
 
       await expect(
-        service.verifyChallenge(makeCtx(), 'user-uuid', '999999', ['signup']),
+        service.verify(makeCtx(), 'user-uuid', '999999', ['signup']),
       ).rejects.toThrow(BadRequestException);
 
       expect(repo.incrementAttempts).toHaveBeenCalledTimes(2);
@@ -179,7 +241,7 @@ describe('VerificationChallengesService', () => {
 
     it('rejette avec wrong_purpose si code valide mais purpose non autorisée (sans consommer)', async () => {
       // Le client envoie un code valide de purpose=password_reset sur
-      // l'endpoint verify-contact (allowed=['signup','contact_change']).
+      // l'endpoint verify (allowed=['signup','contact_change']).
       const code = '123456';
       // On doit connaître le hash de '123456' calculé par le service.
       // Pour le test, on utilise directement le service pour générer
@@ -191,7 +253,7 @@ describe('VerificationChallengesService', () => {
       // surtout que markConsumed n'est PAS appelé.
 
       await expect(
-        service.verifyChallenge(makeCtx(), 'user-uuid', '000000', [
+        service.verify(makeCtx(), 'user-uuid', '000000', [
           'signup',
           'contact_change',
         ]),
@@ -215,7 +277,7 @@ describe('VerificationChallengesService', () => {
       // (pas de match), donc on vérifie que incrementAttempts est appelé
       // et markConsumed ne l'est pas.
       await expect(
-        service.verifyChallenge(makeCtx(), 'user-uuid', '123456', ['signup']),
+        service.verify(makeCtx(), 'user-uuid', '123456', ['signup']),
       ).rejects.toThrow(BadRequestException);
 
       expect(repo.markConsumed).not.toHaveBeenCalled();

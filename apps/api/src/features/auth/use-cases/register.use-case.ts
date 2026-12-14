@@ -9,13 +9,13 @@
  *   - `../users/users.service.ts` (update — réutilisé pour l'INSERT ?)
  *     → non : on utilise `UsersRepository.create` (à ajouter) OU on
  *       passe par `UsersRepository` directement
- *   - `../user-consents/user-consents.service.ts` (recordConsent)
+ *   - `../consents/consents.service.ts` (recordConsent)
  *   - `../verification-challenges/verification-challenges.service.ts`
- *     (createChallenge)
+ *     (createForDelivery)
  *   - `../../../auth/password.service.ts` (validate, hash)
  *
  * Ressources DB touchées : `users`, `user_consents`,
- * `verification_challenges`.
+ * `verification_challenges`, `auth_verification_deliveries`.
  *
  * À implémenter :
  *   - `execute(ctx, input)` → `RegisterResult`
@@ -32,15 +32,17 @@
  *     sinon → challenge phone. Les deux si les deux fournis (l'UI
  *     décide).
  *   - **Auto-login** : NON — après inscription, le compte est
- *     `pending_verification`. Le client doit appeler `verify-contact`
+ *     `pending_verification`. Le client doit appeler `verify`
  *     pour activer puis `login` pour la session.
- *   - Le code de vérification en clair est retourné UNE SEULE FOIS
- *     (à envoyer par le service de notifications — stub Phase 4).
+ *   - Les challenges et leurs demandes de livraison OTP sont enregistrés
+ *     atomiquement dans l'outbox durable. Le worker appelle les gateways
+ *     hors du chemin HTTP; aucun code n'est retourné à l'endpoint.
  *   - **RGPD** : les consentements sont insérés en même temps que
  *     l'utilisateur (sinon un compte orphelin sans preuve de
  *     consentement pourrait exister en cas de crash entre les 2).
  *
- * Migrations d'origine : 0002_identity, 0003_organizations_access
+ * Migrations d'origine : 0002_identity, 0003_organizations_access,
+ * 0026_auth_verification_delivery.
  */
 
 import {
@@ -51,22 +53,15 @@ import {
 } from '@nestjs/common';
 
 import { PasswordService } from '../../../auth/password.service';
+import { AuthLinkWatchService } from '../auth-link-watch.service';
 import type { TenantContext } from '../../../database/tenant-context';
-import { UserConsentsService } from '../user-consents/user-consents.service';
+import { UserConsentsService } from '../consents/consents.service';
 import { UsersRepository, type UserRow } from '../users/users.repository';
 import { VerificationChallengesService } from '../verification-challenges/verification-challenges.service';
-import type {
-  ChallengeChannel,
-  ChallengePurpose,
-} from '../verification-challenges/verification-challenges.dto';
 import { RegisterBody } from '../auth.dto';
 
 /**
  * Résultat de `execute()`.
- *
- * Contient l'utilisateur créé et, **une seule fois**, les codes de
- * vérification en clair à envoyer par le gateway (SMS/email). Aucun
- * endpoint ne permet de récupérer ces codes après la réponse HTTP.
  */
 export interface RegisterResult {
   user: {
@@ -76,14 +71,7 @@ export interface RegisterResult {
     phoneE164: string | null;
     status: UserRow['status'];
   };
-  /** Codes en clair à envoyer — effacés de la mémoire après envoi. */
-  challenges: Array<{
-    channel: ChallengeChannel;
-    target: string;
-    purpose: ChallengePurpose;
-    /** Code à 6 chiffres — ne JAMAIS logguer. */
-    code: string;
-  }>;
+  linkWatchIds: { email?: string; phone?: string };
 }
 
 @Injectable()
@@ -95,6 +83,7 @@ export class RegisterUseCase {
     private readonly consents: UserConsentsService,
     private readonly challenges: VerificationChallengesService,
     private readonly password: PasswordService,
+    private readonly linkWatch: AuthLinkWatchService,
   ) {}
 
   /**
@@ -180,39 +169,32 @@ export class RegisterUseCase {
     }
 
     // 8. Challenges de vérification (email et/ou téléphone)
-    const challenges: RegisterResult['challenges'] = [];
+    const channels: string[] = [];
+    const linkWatchIds: RegisterResult['linkWatchIds'] = {};
 
     if (input.email) {
-      const created = await this.challenges.createChallenge(userCtx, {
+      const created = await this.challenges.createForDelivery(userCtx, {
         userId: user.id,
         channel: 'email',
         target: input.email,
         purpose: 'signup',
       });
-      challenges.push({
-        channel: 'email',
-        target: input.email,
-        purpose: 'signup',
-        code: created.code,
-      });
+      linkWatchIds.email = await this.linkWatch.issue(created.challengeId);
+      channels.push('email');
     }
     if (input.phoneE164) {
-      const created = await this.challenges.createChallenge(userCtx, {
+      const created = await this.challenges.createForDelivery(userCtx, {
         userId: user.id,
         channel: 'phone',
         target: input.phoneE164,
         purpose: 'signup',
       });
-      challenges.push({
-        channel: 'phone',
-        target: input.phoneE164,
-        purpose: 'signup',
-        code: created.code,
-      });
+      linkWatchIds.phone = await this.linkWatch.issue(created.challengeId);
+      channels.push('phone');
     }
 
     this.logger.log(
-      `Inscription créée (user=${user.id}, channels=${challenges.map((c) => c.channel).join(',')})`,
+      `Inscription créée (user=${user.id}, channels=${channels.join(',')})`,
     );
 
     return {
@@ -223,7 +205,7 @@ export class RegisterUseCase {
         phoneE164: user.phoneE164,
         status: user.status,
       },
-      challenges,
+      linkWatchIds,
     };
   }
 

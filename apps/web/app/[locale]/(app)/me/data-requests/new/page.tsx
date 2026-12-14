@@ -1,25 +1,20 @@
-/**
- * Rôle : Page de création de `data_requests`. Monte le formulaire.
- *
- * Dépend de :
- *   - apps/web/features/compliance/data-requests/data-requests-form.tsx
- *
- * Ressources DB touchées : data_requests
- *
- * À implémenter :
- *   - export default function DataRequestsNewPage()
- *
- * À respecter :
- *   - Le formulaire valide côté client pour l'UX, mais le serveur reste l'autorité finale.
- *
- * Migrations d'origine : 0019_channels_security
- */
-/** Page création — squelette à compléter avec le formulaire réel. */
-export default function NewPage() {
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+
+export default function NewDataRequestPage() {
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">Nouveau — new</h1>
-      <p className="text-muted-foreground text-sm">Formulaire à implémenter.</p>
-    </main>
+    <PageContainer as="main" size="default">
+      <PageHeader
+        eyebrow="Compte · Confidentialité"
+        title="Nouvelle demande indisponible"
+        description="Le backend n’expose pas de route utilisateur pour créer une demande d’accès, de rectification ou d’effacement des données."
+      />
+      <p
+        role="status"
+        className="text-muted-foreground mt-5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm"
+      >
+        Le formulaire est désactivé jusqu’à la disponibilité d’un endpoint sécurisé.
+      </p>
+    </PageContainer>
   );
 }

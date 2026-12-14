@@ -1,25 +1,18 @@
-/**
- * Rôle : Page de création de `import_batches`. Monte le formulaire.
- *
- * Dépend de :
- *   - apps/web/features/treasury/import-batches/import-batches-form.tsx
- *
- * Ressources DB touchées : import_batches
- *
- * À implémenter :
- *   - export default function ImportBatchesNewPage()
- *
- * À respecter :
- *   - Le formulaire valide côté client pour l'UX, mais le serveur reste l'autorité finale.
- *
- * Migrations d'origine : 0017_treasury_ledger
- */
-/** Page création — squelette à compléter avec le formulaire réel. */
-export default function NewPage() {
+import { TreasuryUnavailablePage } from '@/features/treasury/read-views';
+
+export default async function NewImportBatchPage({
+  params,
+}: {
+  params: Promise<{ organizationId: string }>;
+}) {
+  const { organizationId } = await params;
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">Nouveau — new</h1>
-      <p className="text-muted-foreground text-sm">Formulaire à implémenter.</p>
-    </main>
+    <TreasuryUnavailablePage
+      title="Import indisponible"
+      description="L’import de relevé ne peut pas encore être démarré depuis l’espace utilisateur."
+      notice="Le cas d’usage backend import-statement n’est pas implémenté et aucune route de création de lot n’est exposée. Aucun fichier ni mouvement ne sera importé ici."
+      backHref={`/o/${organizationId}/treasury/import-batches`}
+      backLabel="Retour aux lots d’import"
+    />
   );
 }

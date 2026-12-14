@@ -25,6 +25,10 @@ import { SetMetadata } from '@nestjs/common';
  */
 export const PERMISSION_METADATA_KEY = 'guc:required-permissions' as const;
 
+/** Permission set where at least one code must be present. */
+export const ANY_PERMISSION_METADATA_KEY =
+  'guc:any-required-permissions' as const;
+
 /**
  * Format imposé par la contrainte `permissions_code_check` en base
  * (`^[a-z_]+\.[a-z_]+$`). Un code hors format serait rejeté par Postgres
@@ -38,9 +42,7 @@ const PERMISSION_CODE_REGEX = /^[a-z_]+\.[a-z_]+$/;
  *
  * Sémantique : **toutes** les permissions listées doivent être accordées
  * à l'utilisateur pour que `PermissionsGuard` laisse passer la requête.
- * (Le mode « any of » n'est pas exposé ici ; si un jour nécessaire,
- * ajouter un décorateur `RequireAnyPermission` distinct plutôt que de
- * complexifier celui-ci.)
+ * `RequireAnyPermission` reste distinct afin de garder le mode ALL explicite.
  *
  * Emplacement :
  *   - Sur la classe → permission par défaut pour toutes les méthodes.
@@ -63,7 +65,7 @@ const PERMISSION_CODE_REGEX = /^[a-z_]+\.[a-z_]+$/;
  * create() {}
  *
  * // Au niveau classe (défaut pour toutes les méthodes)
- * @Controller('v1/invoices')
+ * @Controller('invoices')
  * @RequirePermission('invoices.read')
  * export class InvoiceController {
  *   @Get() list() {}                                  // → invoices.read
@@ -74,24 +76,36 @@ const PERMISSION_CODE_REGEX = /^[a-z_]+\.[a-z_]+$/;
 export function RequirePermission(
   ...codes: string[]
 ): MethodDecorator & ClassDecorator {
+  validatePermissionCodes('@RequirePermission', codes);
+  return SetMetadata(PERMISSION_METADATA_KEY, codes);
+}
+
+/**
+ * Requires at least one of the listed permissions. Keep this separate from
+ * `RequirePermission` so the latter always retains its ALL semantics.
+ */
+export function RequireAnyPermission(
+  ...codes: string[]
+): MethodDecorator & ClassDecorator {
+  validatePermissionCodes('@RequireAnyPermission', codes);
+  return SetMetadata(ANY_PERMISSION_METADATA_KEY, codes);
+}
+
+function validatePermissionCodes(
+  decoratorName: string,
+  codes: readonly string[],
+): void {
   if (codes.length === 0) {
-    throw new Error(
-      '@RequirePermission exige au moins un code de permission. ' +
-        'Exemple : @RequirePermission("accounting.read").',
-    );
+    throw new Error(`${decoratorName} exige au moins un code de permission.`);
   }
 
   for (const code of codes) {
     if (typeof code !== 'string' || !PERMISSION_CODE_REGEX.test(code)) {
       throw new Error(
-        `@RequirePermission : code de permission invalide "${String(code)}". ` +
+        `${decoratorName} : code de permission invalide "${String(code)}". ` +
           `Format attendu : <domain>.<action> (ex. "accounting.read"). ` +
           `Voir la contrainte permissions_code_check en base (migration 0003).`,
       );
     }
   }
-
-  // `SetMetadata` écrit via Reflect.defineMetadata. Le guard lira avec
-  // `getAllAndOverride` : la métadonnée de la méthode gagne sur la classe.
-  return SetMetadata(PERMISSION_METADATA_KEY, codes);
 }

@@ -1,50 +1,62 @@
 /**
- * Rôle : Dépôt SQL de `invitations`. Seul point d'accès SQL à la table.
- * Toutes les requêtes passent par `TenantContextRunner`.
+ * Rôle : Dépôt SQL de la table `invitations`. Seul point d'accès SQL à
+ * la table depuis l'API.
  *
  * ⚠️ **Deux méthodes contournent la RLS** :
  *   - `findByTokenHash` — appelé par `PreviewInvitationUseCase` et
- *     `AcceptInvitationUseCase` sur des endpoints PUBLICS. Le hash du jeton
- *     EST la preuve d'autorisation.
- *   - `markAccepted` — même chose, consommation atomique par hash lookup.
+ *     `AcceptInvitationUseCase` sur des endpoints PUBLICS (avant
+ *     authentification). Le hash HMAC du jeton EST la preuve
+ *     d'autorisation.
+ *   - `markAccepted` — consommation atomique via `WHERE accepted_at IS
+ *     NULL`.
  *
- *   Ces deux méthodes reçoivent un `ctx` anonyme (`userId: null`). Pour que
- *   la RLS les autorise, DEUX options :
- *     (A) Migration 0025 : ajouter une policy `invitations_token_lookup` :
- *         `CREATE POLICY invitations_token_lookup ON invitations
- *            FOR SELECT TO guc_app USING (token_hash IS NOT NULL);`
- *         ⚠️ Dangereuse — toutes les invitations deviennent visibles en
- *         SELECT. Restreindre par colonne via une vue dédiée à la place.
- *     (B) Étendre `SqlRepository` avec `queryOneAsSystem` (rôle postgres ou
- *         `SET LOCAL row_security = off` dans le runner). Recommandé.
+ *   Les deux utilisent `queryOneAsSystem` (pool admin,
+ *   `row_security = off`).
  *
- *   Le code ci-dessous suppose l'option (A) ou (B) en place — sinon
- *   `findByTokenHash` retournera `null` sous RLS strict.
+ * ⚠️ **Consommation atomique** : `markAccepted` retourne `null` si la
+ *    ligne a été consommée entre-temps (double-clic) → 409 côté service.
+ *
+ * ⚠️ **Le hash du jeton n'est JAMAIS retourné en sortie d'API** — seul
+ *    `InvitationsRow.tokenHash` permet la lookup interne. Le jeton brut
+ *    est calculé par `InviteMemberUseCase` et retourné une seule fois
+ *    au client (`CreateInvitationResponse.token`).
+ *
+ * ⚠️ **`findRoleInOrg`** : vérifie qu'un `role_id` est utilisable par
+ *    une organisation — évite qu'une invitation staff référence un
+ *    rôle custom d'une AUTRE organisation (aucune contrainte DB ne
+ *    l'empêche).
  *
  * Dépend de :
  *   - `apps/api/src/database/sql-repository.ts`
  *   - `apps/api/src/database/tenant-context.ts`
+ *   - `apps/api/src/common/pagination/cursor.ts`
+ *   - `./invitations.dto.ts` (`InvitationKind`, `InvitationStatus`,
+ *     `ListInvitationsQuery`)
  *
- * Ressources DB touchées : `invitations`, `roles` (JOIN lecture seule)
+ * Ressources DB touchées : `invitations`, `roles` (jointure).
  *
- * À respecter :
- *   - SELECT explicite des colonnes (jamais `SELECT *`).
- *   - Paramètres `$1`, `$2` — jamais d'interpolation.
- *   - `markAccepted` : `WHERE accepted_at IS NULL AND revoked_at IS NULL
- *     AND expires_at > now()` — garantit l'unicité sous concurrence.
- *
- * Migrations d'origine : 0003_organizations_access, 0024_organization_marketplace
+ * Migrations d'origine : `0003_organizations_access`,
+ *   `0024_organization_marketplace`
  */
 
 import { Injectable } from '@nestjs/common';
+
+import { decodeCursor, encodeCursor } from '../../../common/pagination/cursor';
 import { SqlRepository } from '../../../database/sql-repository';
 import { TenantContextRunner } from '../../../database/tenant-context';
 import type { TenantContext } from '../../../database/tenant-context';
-import type { InvitationKind } from './invitations.dto';
+import type {
+  InvitationKind,
+  InvitationStatus,
+  ListInvitationsQuery,
+} from './invitations.dto';
+import type { PlatformListOrganizationInvitationsQuery } from '../platform.dto';
 
 /**
- * Row typée d'une invitation. Inclut `roleCode` (JOIN roles) pour éviter
- * un N+1 côté service.
+ * Row typée d'une invitation.
+ *
+ * ⚠️ Contient `tokenHash` (HMAC du jeton brut) — jamais exposé en API.
+ *    Uniquement utilisé pour la lookup par jeton.
  */
 export interface InvitationsRow {
   id: string;
@@ -56,6 +68,7 @@ export interface InvitationsRow {
   roleCode: string | null;
   periodFrom: string | null;
   periodTo: string | null;
+  /** ⚠️ Sensible — HMAC du jeton brut. Jamais exposé. */
   tokenHash: string;
   invitedBy: string;
   createdAt: Date;
@@ -65,7 +78,13 @@ export interface InvitationsRow {
   revokedAt: Date | null;
 }
 
-/** Colonnes sélectionnées (jamais SELECT *). `i.` = alias de `invitations`. */
+/** Invitation row for global listings; intentionally excludes tokenHash. */
+export type PlatformInvitationsRow = Omit<InvitationsRow, 'tokenHash'> & {
+  organizationName: string;
+  status: InvitationStatus;
+};
+
+/** Colonnes sélectionnées par les SELECT du dépôt. */
 const SELECT_COLUMNS = `
   i.id,
   i.organization_id     AS "organizationId",
@@ -74,8 +93,8 @@ const SELECT_COLUMNS = `
   i.invitee_phone       AS "inviteePhone",
   i.role_id             AS "roleId",
   r.code                AS "roleCode",
-  i.period_from         AS "periodFrom",
-  i.period_to           AS "periodTo",
+  i.period_from::text   AS "periodFrom",
+  i.period_to::text     AS "periodTo",
   i.token_hash          AS "tokenHash",
   i.invited_by          AS "invitedBy",
   i.created_at          AS "createdAt",
@@ -83,6 +102,35 @@ const SELECT_COLUMNS = `
   i.accepted_at         AS "acceptedAt",
   i.accepted_by         AS "acceptedBy",
   i.revoked_at          AS "revokedAt"
+`;
+
+/** Columns safe for audit listings; the secret token hash is not selected. */
+const PLATFORM_SELECT_COLUMNS = `
+  i.id,
+  i.organization_id     AS "organizationId",
+  i.invitation_kind     AS "invitationKind",
+  i.invitee_email       AS "inviteeEmail",
+  i.invitee_phone       AS "inviteePhone",
+  i.role_id             AS "roleId",
+  r.code                AS "roleCode",
+  i.period_from::text   AS "periodFrom",
+  i.period_to::text     AS "periodTo",
+  i.invited_by          AS "invitedBy",
+  i.created_at          AS "createdAt",
+  i.expires_at          AS "expiresAt",
+  i.accepted_at         AS "acceptedAt",
+  i.accepted_by         AS "acceptedBy",
+  i.revoked_at          AS "revokedAt",
+  (SELECT COALESCE(NULLIF(o.trade_name, ''), o.legal_name)
+     FROM organizations o
+    WHERE o.id = i.organization_id
+  )                     AS "organizationName",
+  CASE
+    WHEN i.accepted_at IS NOT NULL THEN 'accepted'
+    WHEN i.revoked_at IS NOT NULL THEN 'revoked'
+    WHEN i.expires_at <= now() THEN 'expired'
+    ELSE 'pending'
+  END                   AS status
 `;
 
 const FROM_WITH_ROLES = `FROM invitations i LEFT JOIN roles r ON r.id = i.role_id`;
@@ -98,11 +146,7 @@ export class InvitationsRepository extends SqlRepository {
   // ══════════════════════════════════════════════════════════════════════════
 
   /**
-   * Cherche une invitation par ID (RLS normale — self/org-scoped).
-   *
-   * @param ctx Contexte tenant
-   * @param id  UUID de l'invitation
-   * @returns La row ou `null`
+   * Cherche une invitation par ID (RLS normale — org-scoped).
    */
   async findById(
     ctx: TenantContext,
@@ -116,13 +160,33 @@ export class InvitationsRepository extends SqlRepository {
   }
 
   /**
-   * Résout une invitation par le **hash** de son jeton (SHA-256 HMAC).
+   * Charge une invitation pour l'audit plateforme sans exposer le token.
+   *
+   * @param id UUID de l'invitation.
+   * @returns Ligne enrichie de l'organisation et du statut calculé, ou `null`.
+   * @remarks `PLATFORM_SELECT_COLUMNS` exclut volontairement `token_hash`.
+   */
+  async findByIdForPlatform(
+    ctx: TenantContext,
+    id: string,
+  ): Promise<PlatformInvitationsRow | null> {
+    return this.queryOne<PlatformInvitationsRow>(
+      ctx,
+      `SELECT ${PLATFORM_SELECT_COLUMNS}
+         FROM invitations i
+         LEFT JOIN roles r ON r.id = i.role_id
+        WHERE i.id = $1`,
+      [id],
+    );
+  }
+
+  /**
+   * Résout une invitation par le **hash** de son jeton (HMAC-SHA256 hex).
    *
    * ⚠️ **Endpoint PUBLIC** (preview + accept) — bypass RLS via
-   * `queryOneAsSystem` : le hash du jeton EST la preuve d'autorisation.
-   * Aucun `ctx.userId` n'est requis (et il sera de toute façon null).
+   *    `queryOneAsSystem`. Le hash est la seule preuve d'autorisation.
    *
-   * @param _ctx Ignoré (bypass RLS) — conservé pour cohérence de signature
+   * @param _ctx Ignoré (bypass RLS) — conservé pour cohérence
    * @param hash HMAC-SHA256 hex du jeton brut
    * @returns La row ou `null` si le hash est inconnu
    */
@@ -137,22 +201,12 @@ export class InvitationsRepository extends SqlRepository {
   }
 
   /**
-   * Vérifie qu'un rôle est bien utilisable par l'organisation cible.
+   * Vérifie qu'un rôle est utilisable par une organisation donnée.
    *
-   * Un rôle est valide s'il est :
-   *   - **système** (`organization_id IS NULL`) — rôles GUC fournis par seed
-   *     (`org_owner`, `accountant`, …)
-   *   - **custom** de cette organisation (`organization_id = organizationId`)
+   * Un rôle est valide s'il est système (`organization_id IS NULL`,
+   * `is_system = TRUE`) OU custom de cette organisation.
    *
-   * ⚠️ **Refuse les rôles custom d'une autre organisation** — sans ce check,
-   *    l'application accepterait une invitation avec un `role_id` volé à
-   *    une autre org (la contrainte FK ne l'empêche pas, `role.organization_id`
-   *    n'est pas contraint à `invitation.organization_id`).
-   *
-   * @param ctx            Contexte tenant
-   * @param roleId         UUID du rôle à valider
-   * @param organizationId UUID de l'organisation cible
-   * @returns Le rôle si valide, sinon `null`
+   * @returns `{ id, code, scopeKind }` si valide, `null` sinon
    */
   async findRoleInOrg(
     ctx: TenantContext,
@@ -172,25 +226,16 @@ export class InvitationsRepository extends SqlRepository {
       `SELECT id, code, scope_kind::text AS "scopeKind"
          FROM roles
         WHERE id = $1
-          AND (organization_id = $2 OR organization_id IS NULL)`,
+          AND (organization_id = $2 OR (organization_id IS NULL AND is_system = TRUE))`,
       [roleId, organizationId],
     );
   }
 
   /**
-   * Cherche une invitation **en attente** pour un contact donné dans une
-   * organisation.
+   * Cherche une invitation **pending** pour un contact donné dans une
+   * organisation (anti-doublon).
    *
-   * Utilisé par `InviteMemberUseCase` pour empêcher le doublon : envoyer
-   * deux invitations simultanées au même email/téléphone crée deux jetons
-   * valides, ce qui est confus (le destinataire peut en accepter une puis
-   * ne plus savoir quelle est l'autre).
-   *
-   * @param ctx            Contexte tenant
-   * @param organizationId UUID de l'organisation
-   * @param email          Email cible (ou `null` si invitation par téléphone)
-   * @param phone          Téléphone cible (ou `null` si invitation par email)
-   * @returns La row existante, ou `null` si aucune invitation en attente
+   * @returns La row pending la plus récente, ou `null`
    */
   async findPendingByOrgAndContact(
     ctx: TenantContext,
@@ -201,99 +246,173 @@ export class InvitationsRepository extends SqlRepository {
     if (!email && !phone) return null;
 
     const where: string[] = [
-      'organization_id = $1',
-      'accepted_at IS NULL',
-      'revoked_at IS NULL',
-      'expires_at > now()',
+      'i.organization_id = $1',
+      'i.accepted_at IS NULL',
+      'i.revoked_at IS NULL',
+      'i.expires_at > now()',
     ];
     const params: unknown[] = [organizationId];
 
     if (email && phone) {
       params.push(email, phone);
-      where.push(`(invitee_email = $2 OR invitee_phone = $3)`);
+      where.push(`(i.invitee_email = $2 OR i.invitee_phone = $3)`);
     } else if (email) {
       params.push(email);
-      where.push(`invitee_email = $2`);
+      where.push(`i.invitee_email = $2`);
     } else {
       params.push(phone);
-      where.push(`invitee_phone = $2`);
+      where.push(`i.invitee_phone = $2`);
     }
 
     return this.queryOne<InvitationsRow>(
       ctx,
       `SELECT ${SELECT_COLUMNS}
-         FROM invitations i
+         ${FROM_WITH_ROLES}
         WHERE ${where.join(' AND ')}
-        ORDER BY created_at DESC
+        ORDER BY i.created_at DESC
         LIMIT 1`,
       params,
     );
   }
 
   /**
-   * Liste paginée des invitations d'une organisation (RLS normale —
-   * `ctx.organizationIds` doit contenir l'org cible).
+   * Liste paginée des invitations d'une organisation.
    *
-   * Tri : `created_at DESC, id DESC` (curseur composite — pas d'OFFSET).
+   * Le statut `pending / accepted / revoked / expired` est **calculé**
+   * côté SQL (pas de colonne dédiée en base).
    *
-   * @param ctx   Contexte tenant
-   * @param query Filtres (`kind`, `status`, `cursor`, `limit`)
+   * @returns `{ rows, nextCursor }`
    */
   async list(
     ctx: TenantContext,
-    query: {
-      kind?: InvitationKind;
-      status?: 'pending' | 'accepted' | 'revoked' | 'expired';
-      limit: number;
-      cursor?: string;
-    },
-  ): Promise<InvitationsRow[]> {
-    const where: string[] = [
-      'i.organization_id = ANY (app_organization_ids())',
-    ];
-    const params: unknown[] = [];
-    const add = (v: unknown): string => {
-      params.push(v);
+    organizationId: string,
+    query: ListInvitationsQuery,
+  ): Promise<{ rows: InvitationsRow[]; nextCursor: string | null }> {
+    const where: string[] = ['i.organization_id = $1'];
+    const params: unknown[] = [organizationId];
+    const addParam = (value: unknown): string => {
+      params.push(value);
       return `$${params.length}`;
     };
 
-    if (query.kind) where.push(`i.invitation_kind = ${add(query.kind)}`);
-
-    switch (query.status) {
-      case 'pending':
-        where.push(
-          `i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()`,
-        );
-        break;
-      case 'accepted':
-        where.push(`i.accepted_at IS NOT NULL`);
-        break;
-      case 'revoked':
-        where.push(`i.revoked_at IS NOT NULL`);
-        break;
-      case 'expired':
-        where.push(
-          `i.expires_at <= now() AND i.accepted_at IS NULL AND i.revoked_at IS NULL`,
-        );
-        break;
-      default:
-        // aucun filtre de statut
-        break;
+    if (query.kind) {
+      where.push(`i.invitation_kind = ${addParam(query.kind)}`);
     }
 
-    if (query.cursor) where.push(`i.id > ${add(query.cursor)}`);
+    if (query.status === 'pending') {
+      where.push(
+        'i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()',
+      );
+    } else if (query.status === 'accepted') {
+      where.push('i.accepted_at IS NOT NULL');
+    } else if (query.status === 'revoked') {
+      where.push('i.revoked_at IS NOT NULL');
+    } else if (query.status === 'expired') {
+      where.push(
+        'i.expires_at <= now() AND i.accepted_at IS NULL AND i.revoked_at IS NULL',
+      );
+    }
+    if (query.cursor) {
+      where.push(`i.id > ${addParam(query.cursor)}`);
+    }
 
-    const limit = add(query.limit);
+    const limitParam = addParam(query.limit + 1);
 
-    return this.query<InvitationsRow>(
+    const rows = await this.query<InvitationsRow>(
       ctx,
       `SELECT ${SELECT_COLUMNS}
          ${FROM_WITH_ROLES}
         WHERE ${where.join(' AND ')}
         ORDER BY i.created_at DESC, i.id DESC
-        LIMIT ${limit}`,
+        LIMIT ${limitParam}`,
       params,
     );
+
+    const hasMore = rows.length > query.limit;
+    const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
+    const last = pageRows[pageRows.length - 1];
+    const nextCursor =
+      hasMore && last
+        ? encodeCursor({ createdAt: last.createdAt, id: last.id })
+        : null;
+
+    return { rows: pageRows, nextCursor };
+  }
+
+  /**
+   * Liste les invitations de toutes les organisations pour l'audit
+   * plateforme. Le hash de jeton n'est jamais sélectionné ni retourné.
+   *
+   * @param ctx Contexte plateforme autorisé.
+   * @param query Filtres transversaux et pagination keyset.
+   * @returns Une page d'invitations privées de tokenHash.
+   */
+  async listForPlatform(
+    ctx: TenantContext,
+    organizationId: string,
+    query: PlatformListOrganizationInvitationsQuery,
+  ): Promise<{ rows: PlatformInvitationsRow[]; nextCursor: string | null }> {
+    const where: string[] = ['i.organization_id = $1'];
+    const params: unknown[] = [organizationId];
+    const addParam = (value: unknown): string => {
+      params.push(value);
+      return `$${params.length}`;
+    };
+
+    if (query.kind) {
+      where.push(`i.invitation_kind = ${addParam(query.kind)}`);
+    }
+    if (query.status === 'pending') {
+      where.push(
+        'i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at > now()',
+      );
+    } else if (query.status === 'accepted') {
+      where.push('i.accepted_at IS NOT NULL');
+    } else if (query.status === 'revoked') {
+      where.push('i.revoked_at IS NOT NULL');
+    } else if (query.status === 'expired') {
+      where.push(
+        'i.expires_at <= now() AND i.accepted_at IS NULL AND i.revoked_at IS NULL',
+      );
+    }
+    if (query.q) {
+      const pattern = `%${query.q.replace(/[\\%_]/g, '\\$&')}%`;
+      const searchParam = addParam(pattern);
+      where.push(
+        `(i.invitee_email ILIKE ${searchParam} ESCAPE '\\'
+          OR i.invitee_phone ILIKE ${searchParam} ESCAPE '\\'
+          OR r.code ILIKE ${searchParam} ESCAPE '\\')`,
+      );
+    }
+
+    if (query.cursor) {
+      const { createdAt, id } = decodeCursor(query.cursor);
+      const createdAtParam = addParam(createdAt);
+      const idParam = addParam(id);
+      where.push(`(i.created_at, i.id) < (${createdAtParam}, ${idParam})`);
+    }
+
+    const limitParam = addParam(query.limit + 1);
+    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const rows = await this.query<PlatformInvitationsRow>(
+      ctx,
+      `SELECT ${PLATFORM_SELECT_COLUMNS}
+         ${FROM_WITH_ROLES}
+         ${whereSql}
+        ORDER BY i.created_at DESC, i.id DESC
+        LIMIT ${limitParam}`,
+      params,
+    );
+
+    const hasMore = rows.length > query.limit;
+    const pageRows = hasMore ? rows.slice(0, query.limit) : rows;
+    const last = pageRows[pageRows.length - 1];
+    const nextCursor =
+      hasMore && last
+        ? encodeCursor({ createdAt: last.createdAt, id: last.id })
+        : null;
+
+    return { rows: pageRows, nextCursor };
   }
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -301,11 +420,12 @@ export class InvitationsRepository extends SqlRepository {
   // ══════════════════════════════════════════════════════════════════════════
 
   /**
-   * Crée une invitation. `token_hash` est fourni par le use-case (HMAC du
-   * jeton brut qui n'est jamais persisté). `expires_at` calculé côté SQL
-   * (`now() + interval`) — évite les dérives d'horloge.
+   * Crée une invitation (utilisé par `InviteMemberUseCase`).
    *
-   * @throws `Error` (500) si l'INSERT ne retourne pas de ligne (anormal).
+   * ⚠️ `expiresAt` calculé par le use-case à partir de
+   *    `expiresInSeconds` — cette méthode reçoit la date absolue.
+   *
+   * @throws Error si INSERT sans RETURNING
    */
   async create(
     ctx: TenantContext,
@@ -319,16 +439,15 @@ export class InvitationsRepository extends SqlRepository {
       periodTo: string | null;
       tokenHash: string;
       invitedBy: string;
-      expiresInSeconds: number;
+      expiresAt: Date;
     },
   ): Promise<InvitationsRow> {
-    const row = await this.queryOne<InvitationsRow>(
+    const row = await this.queryOne<{ id: string }>(
       ctx,
       `INSERT INTO invitations
          (organization_id, invitation_kind, invitee_email, invitee_phone,
           role_id, period_from, period_to, token_hash, invited_by, expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
-               now() + make_interval(secs => $10))
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING id`,
       [
         input.organizationId,
@@ -340,13 +459,12 @@ export class InvitationsRepository extends SqlRepository {
         input.periodTo,
         input.tokenHash,
         input.invitedBy,
-        input.expiresInSeconds,
+        input.expiresAt,
       ],
     );
     if (!row) {
       throw new Error('invitations: INSERT sans RETURNING');
     }
-    // Relit via findById pour récupérer le `roleCode` joint
     const full = await this.findById(ctx, row.id);
     if (!full) {
       throw new Error('invitations: row introuvable après INSERT');
@@ -355,71 +473,15 @@ export class InvitationsRepository extends SqlRepository {
   }
 
   /**
-   * Marque l'invitation comme acceptée — **atomique, bypass RLS**.
+   * Met à jour la période / le TTL d'une invitation **encore actionnable**.
    *
-   * La clause `accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()`
-   * garantit l'unicité d'acceptation même en cas de double-clic concurrent.
-   * Retourne `null` si l'invitation est déjà consommée (→ 409 côté service).
+   * ⚠️ La clause `accepted_at IS NULL AND revoked_at IS NULL AND
+   *    expires_at > now()` garantit qu'une invitation consommée ne peut
+   *    pas être modifiée (→ `null` retourné, mappé 409 par le service).
    *
-   * ⚠️ Appelé depuis `AcceptInvitationUseCase` (endpoint authentifié mais
-   *    cross-org) — bypass RLS pour pouvoir consommer une invitation
-   *    destinée à une organisation dont l'utilisateur n'est pas encore
-   *    membre.
+   * ⚠️ `expiresAt` calculé par le use-case (relatif à `now()`).
    *
-   * @param _ctx       Ignoré (bypass RLS) — conservé pour cohérence
-   * @param id         UUID de l'invitation
-   * @param acceptedBy UUID de l'utilisateur authentifié
-   */
-  async markAccepted(
-    _ctx: TenantContext,
-    id: string,
-    acceptedBy: string,
-  ): Promise<InvitationsRow | null> {
-    return this.queryOneAsSystem<InvitationsRow>(
-      `WITH updated AS (
-         UPDATE invitations
-            SET accepted_at = now(), accepted_by = $2
-          WHERE id = $1
-            AND accepted_at IS NULL
-            AND revoked_at IS NULL
-            AND expires_at > now()
-          RETURNING *
-       )
-       SELECT ${SELECT_COLUMNS.replace(/i\./g, 'u.')}
-         FROM updated u LEFT JOIN roles r ON r.id = u.role_id`,
-      [id, acceptedBy],
-    );
-  }
-  /**
-   * Révoque une invitation non encore consommée.
-   *
-   * @returns La row révoquée, ou `null` si déjà acceptée/révoquée/introuvable.
-   */
-  async revoke(ctx: TenantContext, id: string): Promise<InvitationsRow | null> {
-    return this.queryOne<InvitationsRow>(
-      ctx,
-      `WITH updated AS (
-         UPDATE invitations
-            SET revoked_at = now()
-          WHERE id = $1
-            AND revoked_at IS NULL
-            AND accepted_at IS NULL
-          RETURNING *
-       )
-       SELECT ${SELECT_COLUMNS.replace(/i\./g, 'u.')}
-         FROM updated u LEFT JOIN roles r ON r.id = u.role_id`,
-      [id],
-    );
-  }
-
-  /**
-   * Met à jour `periodFrom` / `periodTo` / `expiresAt` d'une invitation
-   * **non consommée**. Le `kind`, les contacts et le rôle sont immuables.
-   *
-   * Utilise `expiresInSeconds` pour recalculer `expires_at = now() + interval`
-   * si fourni (relative à maintenant, pas à `created_at`).
-   *
-   * @returns La row mise à jour, ou `null` si introuvable / déjà consommée
+   * @returns La row mise à jour, ou `null` si introuvable ou non modifiable
    */
   async updatePeriod(
     ctx: TenantContext,
@@ -427,33 +489,31 @@ export class InvitationsRepository extends SqlRepository {
     patch: {
       periodFrom?: string | null;
       periodTo?: string | null;
-      expiresInSeconds?: number;
+      expiresAt?: Date;
     },
   ): Promise<InvitationsRow | null> {
     const sets: string[] = [];
     const params: unknown[] = [];
-    const add = (v: unknown): string => {
+    const addParam = (v: unknown): string => {
       params.push(v);
       return `$${params.length}`;
     };
 
     if (patch.periodFrom !== undefined) {
-      sets.push(`period_from = ${add(patch.periodFrom)}`);
+      sets.push(`period_from = ${addParam(patch.periodFrom)}`);
     }
     if (patch.periodTo !== undefined) {
-      sets.push(`period_to = ${add(patch.periodTo)}`);
+      sets.push(`period_to = ${addParam(patch.periodTo)}`);
     }
-    if (patch.expiresInSeconds !== undefined) {
-      sets.push(
-        `expires_at = now() + make_interval(secs => ${add(patch.expiresInSeconds)})`,
-      );
+    if (patch.expiresAt !== undefined) {
+      sets.push(`expires_at = ${addParam(patch.expiresAt)}`);
     }
 
     if (sets.length === 0) {
       return this.findById(ctx, id);
     }
 
-    const idParam = add(id);
+    const idParam = addParam(id);
 
     return this.queryOne<InvitationsRow>(
       ctx,
@@ -463,8 +523,69 @@ export class InvitationsRepository extends SqlRepository {
           AND accepted_at IS NULL
           AND revoked_at IS NULL
           AND expires_at > now()
-        RETURNING ${SELECT_COLUMNS.replace(/i\./g, '')}`,
+        RETURNING id`,
       params,
+    ).then(async (row) => (row ? this.findById(ctx, row.id) : null));
+  }
+
+  /**
+   * Marque une invitation comme **acceptée** de manière atomique.
+   *
+   * ⚠️ **Bypass RLS** via `queryOneAsSystem` — appelé par
+   *    `AcceptInvitationUseCase` sur un endpoint authentifié mais
+   *    cross-org (l'utilisateur n'est pas encore membre de l'org).
+   *
+   * ⚠️ **Consommation atomique** : `WHERE accepted_at IS NULL AND
+   *    revoked_at IS NULL AND expires_at > now()`. En cas de
+   *    double-clic, la 2ᵉ requête retourne `null` → 409 côté service.
+   *
+   * @param _ctx       Ignoré (bypass RLS)
+   * @param id         UUID de l'invitation
+   * @param acceptedBy UUID de l'utilisateur qui accepte
+   * @returns La row mise à jour, ou `null` si déjà consommée
+   */
+  async markAccepted(
+    _ctx: TenantContext,
+    id: string,
+    acceptedBy: string,
+  ): Promise<InvitationsRow | null> {
+    const updated = await this.queryOneAsSystem<{ id: string }>(
+      `UPDATE invitations
+          SET accepted_at = now(), accepted_by = $2
+        WHERE id = $1
+          AND accepted_at IS NULL
+          AND revoked_at IS NULL
+          AND expires_at > now()
+        RETURNING id`,
+      [id, acceptedBy],
     );
+    if (!updated) return null;
+
+    return this.queryOneAsSystem<InvitationsRow>(
+      `SELECT ${SELECT_COLUMNS} ${FROM_WITH_ROLES} WHERE i.id = $1`,
+      [updated.id],
+    );
+  }
+
+  /**
+   * Révoque une invitation **encore actionnable** (soft-revoke).
+   *
+   * Idempotent : une invitation déjà acceptée/révoquée retourne `null`.
+   *
+   * @returns La row révoquée, ou `null`
+   */
+  async revoke(ctx: TenantContext, id: string): Promise<InvitationsRow | null> {
+    const updated = await this.queryOne<{ id: string }>(
+      ctx,
+      `UPDATE invitations
+          SET revoked_at = now()
+        WHERE id = $1
+          AND revoked_at IS NULL
+          AND accepted_at IS NULL
+        RETURNING id`,
+      [id],
+    );
+    if (!updated) return null;
+    return this.findById(ctx, updated.id);
   }
 }

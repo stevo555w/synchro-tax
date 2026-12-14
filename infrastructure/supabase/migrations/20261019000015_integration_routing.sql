@@ -10,13 +10,6 @@
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
 
--- Énumération api availability : public_documented, access_on_request, vendor_advertised,
--- reported_unconfirmed, portal_only, unknown.
-CREATE TYPE api_availability AS ENUM ('public_documented','access_on_request','vendor_advertised','reported_unconfirmed','portal_only','unknown');
--- Énumération integration mode : live, sandbox, assisted, disabled.
-CREATE TYPE integration_mode AS ENUM ('live','sandbox','assisted','disabled');
--- Énumération circuit state : closed, open, half_open.
-CREATE TYPE circuit_state AS ENUM ('closed','open','half_open');
 
 -- Catalogue des capacités d'intégration que GUC sait demander à un système externe (transmettre
 -- une déclaration, encaisser, envoyer un SMS...).

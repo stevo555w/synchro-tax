@@ -20,12 +20,23 @@
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../../database/database.module';
 import { CommonModule } from '../../common/common.module';
+import { NotificationsController } from './notifications/notifications.controller';
+import { NotificationsRepository } from './notifications/notifications.repository';
+import { NotificationsService } from './notifications/notifications.service';
+import { NotificationPreferencesController } from './notification-preferences/notification-preferences.controller';
+import { NotificationPreferencesRepository } from './notification-preferences/notification-preferences.repository';
+import { NotificationPreferencesService } from './notification-preferences/notification-preferences.service';
 
 /** Module Notifications — providers/controllers à déclarer. */
 @Module({
   imports: [DatabaseModule, CommonModule],
-  providers: [],
-  controllers: [],
+  providers: [
+    NotificationsRepository,
+    NotificationsService,
+    NotificationPreferencesRepository,
+    NotificationPreferencesService,
+  ],
+  controllers: [NotificationsController, NotificationPreferencesController],
   exports: [],
 })
 export class NotificationsModule {}

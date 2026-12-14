@@ -16,10 +16,29 @@
  *
  * Migrations d'origine : 0008_payments_links
  */
-// api — squelette de module TS.
-// Voir le rôle ci-dessus pour les fonctions à implémenter.
+import { http } from '@/lib/api/client';
 
-/** Stub : à remplacer par l'implémentation réelle. */
-export function notImplemented(): never {
-  throw new Error('Not implemented: api');
-}
+export type PaymentReceiptRecord = {
+  id: string;
+  organization_id: string;
+  payment_attempt_id: string;
+  receipt_number: string;
+  provider_receipt_reference: string | null;
+  amount: string;
+  currency: string;
+  is_sandbox: boolean;
+  document_id: string | null;
+  issued_at: string;
+};
+
+export const paymentReceiptsApi = {
+  list: (organizationId: string, limit = 50) =>
+    http.get<PaymentReceiptRecord[]>(
+      `/v1/organizations/${organizationId}/payments/payment-receipts`,
+      { query: { limit } },
+    ),
+  get: (organizationId: string, id: string) =>
+    http.get<PaymentReceiptRecord>(
+      `/v1/organizations/${organizationId}/payments/payment-receipts/${id}`,
+    ),
+};

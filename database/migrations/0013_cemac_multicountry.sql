@@ -9,18 +9,15 @@
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
 
-INSERT INTO currencies (code, name, minor_unit, is_enabled) VALUES ('XAF', 'Franc CFA (BEAC)', 0, true) ON CONFLICT (code) DO NOTHING;
 
 -- Langues d'interface disponibles, avec le sens d'écriture (droite à gauche pour l'arabe).
 CREATE TABLE locales (
   code text PRIMARY KEY CHECK (code ~ '^[a-z]{2,3}$'),
   name text NOT NULL,
+  logo_url text CHECK (logo_url IS NULL OR logo_url ~ '^https://'),
   is_rtl boolean NOT NULL DEFAULT false,
   is_enabled boolean NOT NULL DEFAULT true
 );
-INSERT INTO locales (code, name, is_rtl) VALUES
-  ('fr', 'Français', false), ('en', 'English', false), ('es', 'Español', false),
-  ('pt', 'Português', false), ('ar', 'العربية', true), ('sg', 'Sängö', false);
 
 -- Pays d'exercice : devise et langue par défaut, fuseau horaire, appartenance à la CEMAC et à
 -- l'OHADA. Les six États de la CEMAC sont chargés.
@@ -30,19 +27,14 @@ CREATE TABLE countries (
   name_en text NOT NULL,
   phone_prefix text NOT NULL CHECK (phone_prefix ~ '^\+[0-9]{1,4}$'),
   default_currency char(3) NOT NULL REFERENCES currencies (code),
+  logo_url text CHECK (logo_url IS NULL OR logo_url ~ '^https://'),
   default_locale text NOT NULL REFERENCES locales (code),
   timezone text NOT NULL,
   is_cemac boolean NOT NULL DEFAULT false,
   is_ohada boolean NOT NULL DEFAULT false,
   is_enabled boolean NOT NULL DEFAULT false
 );
-INSERT INTO countries (code, name_fr, name_en, phone_prefix, default_currency, default_locale, timezone, is_cemac, is_ohada, is_enabled) VALUES
-  ('CM', 'Cameroun', 'Cameroon', '+237', 'XAF', 'fr', 'Africa/Douala', true, true, true),
-  ('CF', 'République centrafricaine', 'Central African Republic', '+236', 'XAF', 'fr', 'Africa/Bangui', true, true, true),
-  ('TD', 'Tchad', 'Chad', '+235', 'XAF', 'fr', 'Africa/Ndjamena', true, true, true),
-  ('CG', 'Congo', 'Republic of the Congo', '+242', 'XAF', 'fr', 'Africa/Brazzaville', true, true, true),
-  ('GQ', 'Guinée équatoriale', 'Equatorial Guinea', '+240', 'XAF', 'es', 'Africa/Malabo', true, true, true),
-  ('GA', 'Gabon', 'Gabon', '+241', 'XAF', 'fr', 'Africa/Libreville', true, true, true);
+
 
 ALTER TABLE users DROP CONSTRAINT users_locale_check;
 ALTER TABLE users ADD CONSTRAINT users_locale_fk FOREIGN KEY (locale) REFERENCES locales (code);
@@ -57,11 +49,16 @@ CREATE TABLE tax_authorities (
   code text NOT NULL UNIQUE CHECK (code ~ '^[a-z0-9_]+$'),
   name text NOT NULL,
   kind text NOT NULL CHECK (kind IN ('tax','customs','social_security','treasury','other')),
+  logo_url text CHECK (logo_url IS NULL OR logo_url ~ '^https://'),
   website_url text CHECK (website_url IS NULL OR website_url ~ '^https://'),
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (id, country_code)
 );
 CREATE INDEX tax_authorities_country_idx ON tax_authorities (country_code);
+
+COMMENT ON COLUMN tax_authorities.logo_url IS
+  'URL HTTPS du logo de l''administration fiscale. Affiché sur les obligations, déclarations et pages de paiement fiscal.';
+
 
 -- Centres de rattachement d'une administration fiscale (centre des grandes entreprises, centre des
 -- impôts, etc.). Vide : à alimenter avec l'administration.
@@ -131,9 +128,6 @@ CREATE TABLE identifier_schemes (
   is_enabled boolean NOT NULL DEFAULT true,
   CONSTRAINT identifier_schemes_regex_needs_confirmation CHECK (format_regex IS NULL OR format_confirmed)
 );
-INSERT INTO identifier_schemes (code, country_code, kind, label) VALUES
-  ('cm_niu', 'CM', 'tax_id', 'Numéro d''identifiant unique (NIU), Cameroun'),
-  ('ohada_rccm', NULL, 'company_registry', 'Registre du commerce et du crédit mobilier (RCCM)');
 
 -- Identifiants officiels d'une organisation selon le schéma du pays, avec leur résultat de
 -- vérification. Un identifiant ne peut appartenir qu'à une organisation active.
@@ -234,8 +228,3 @@ BEGIN
   RETURN NEW;
 END;
 $$;
-
-INSERT INTO tax_authorities (country_code, code, name, kind, website_url) VALUES
-  ('CM', 'cm_dgi', 'Direction Générale des Impôts (Cameroun)', 'tax', 'https://www.impots.cm'),
-  ('GA', 'ga_dgi', 'Direction Générale des Impôts (Gabon)', 'tax', 'https://dgi.ga'),
-  ('CG', 'cg_dgid', 'Direction Générale des Impôts et des Domaines (Congo)', 'tax', NULL);

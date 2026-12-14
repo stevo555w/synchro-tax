@@ -97,6 +97,66 @@ CREATE TYPE integration_kind AS ENUM ('tax_administration','taxpayer_identity','
 CREATE TYPE integration_environment AS ENUM ('sandbox','production');
 -- Énumération exchange direction : outbound, inbound.
 CREATE TYPE exchange_direction AS ENUM ('outbound','inbound');
+-- Énumération exchange rate source : fixed_parity, central_bank, provider, manual.
+CREATE TYPE exchange_rate_source AS ENUM ('fixed_parity','central_bank','provider','manual');
+
+-- Énumération declaration kind : original, amending.
+CREATE TYPE declaration_kind AS ENUM ('original','amending');
+
+-- Énumération financial account kind : cash, bank, mobile_money, other.
+CREATE TYPE financial_account_kind AS ENUM ('cash','bank','mobile_money','other');
+-- Énumération transaction source : manual, import, api, provider.
+CREATE TYPE transaction_source AS ENUM ('manual','import','api','provider');
+-- Énumération transaction match status : unmatched, matched, ignored.
+CREATE TYPE transaction_match_status AS ENUM ('unmatched','matched','ignored');
+-- Énumération import kind : bank_statement, accounting_entries, parties, invoices.
+CREATE TYPE import_kind AS ENUM ('bank_statement','accounting_entries','parties','invoices');
+-- Énumération import status : uploaded, validated, applied, failed, cancelled.
+CREATE TYPE import_status AS ENUM ('uploaded','validated','applied','failed','cancelled');
+-- Énumération import row status : accepted, rejected, duplicate.
+CREATE TYPE import_row_status AS ENUM ('accepted','rejected','duplicate');
+-- Énumération ledger account kind : asset, liability, equity, income, expense, other.
+CREATE TYPE ledger_account_kind AS ENUM ('asset','liability','equity','income','expense','other');
+-- Énumération journal kind : sales, purchases, bank, cash, mobile_money, general, opening,
+-- closing.
+CREATE TYPE journal_kind AS ENUM ('sales','purchases','bank','cash','mobile_money','general','opening','closing');
+-- Énumération journal entry status : draft, posted, reversed.
+CREATE TYPE journal_entry_status AS ENUM ('draft','posted','reversed');
+
+-- Énumération api availability : public_documented, access_on_request, vendor_advertised,
+-- reported_unconfirmed, portal_only, unknown.
+CREATE TYPE api_availability AS ENUM ('public_documented','access_on_request','vendor_advertised','reported_unconfirmed','portal_only','unknown');
+-- Énumération integration mode : live, sandbox, assisted, disabled.
+CREATE TYPE integration_mode AS ENUM ('live','sandbox','assisted','disabled');
+-- Énumération circuit state : closed, open, half_open.
+CREATE TYPE circuit_state AS ENUM ('closed','open','half_open');
+
+-- Énumération catalog item kind : product, service.
+CREATE TYPE catalog_item_kind AS ENUM ('product','service');
+-- Énumération advance status : open, exhausted, refunded.
+CREATE TYPE advance_status AS ENUM ('open','exhausted','refunded');
+-- Énumération payroll run status : draft, finalized, cancelled.
+CREATE TYPE payroll_run_status AS ENUM ('draft','finalized','cancelled');
+
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- MARKETPLACE : référentiel des types de produits (global, plateforme)
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Le type de produit oriente le frontend (quels attributs afficher) et
+-- l'assistant IA (quel gabarit suggérer). Il est GLOBAL (pas org-scoped) :
+-- « t-shirt », « téléphone » ont le même sens pour tous.
+CREATE TYPE product_type_scope AS ENUM (
+  'fashion', 'footwear', 'electronics', 'food', 'home', 'beauty',
+  'service', 'digital', 'other'
+);
+-- ═══════════════════════════════════════════════════════════════════════════
+-- MARKETPLACE : définitions d'attributs (couleur, taille, matière…)
+-- ═══════════════════════════════════════════════════════════════════════════
+CREATE TYPE product_attribute_value_type AS ENUM (
+  'text', 'number', 'color', 'select', 'multiselect', 'boolean'
+);
+
+
 
 -- Transitions d'état autorisées par entité. Source unique des machines à états appliquées par
 -- trigger.

@@ -1,61 +1,282 @@
 /**
- * Rôle : Contrôleur HTTP de `currencies` sous /v1/platform/currencies. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
+ * Rôle : Contrôleur HTTP du référentiel `currencies` sous
+ * `reference/currencies` — préfixe `v1` posé par `main.ts`.
+ *
+ * ⚠️ **Structure identique à `countries.controller.ts`** (pattern
+ *    plateforme-global) :
+ *    - Lecture : SessionGuard-only (sauf `GET /enabled` `@Public()`)
+ *    - Écriture : `PlatformRoleGuard` (local)
+ *    - Ordre routes : `enabled` statique AVANT `:code` dynamique
+ *
+ * ⚠️ **Pas de `cemac`** — cette route est spécifique à `countries`.
  *
  * Dépend de :
- *   - apps/api/src/features/reference/currencies/currencies.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
+ *   - `./currencies.service.ts`
+ *   - `./currencies.dto.ts`
+ *   - `../../../common/decorators/current-context.decorator.ts`
+ *   - `../../../common/decorators/public.decorator.ts`
+ *   - `../../../common/guards/platform-role.guard.ts`
+ *   - `../../../common/pipes/zod-validation.pipe.ts`
  *
- * Ressources DB touchées : currencies
+ * Ressources DB touchées : `currencies` (via service → repo).
  *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *   - @Delete(':id') delete
- *
- * À respecter :
- *   - Permission lecture : authenticated · écriture : platform.manage_references.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0003_organizations_access
+ * Migrations d'origine : `0004_reference_data`,
+ *   `0011_row_level_security`
  */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiBody,
+  ApiCookieAuth,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import {
+  CurrentContext,
+  type RequestContext,
+} from '../../../common/decorators/current-context.decorator';
+import { Public } from '../../../common/decorators/public.decorator';
+import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
+import { PlatformRoleGuard } from '../../../common/guards/platform-role.guard';
+import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
+import {
+  CreateCurrencyRequest,
+  CreateCurrencySchema,
+  CurrencyResponse,
+  ListCurrenciesQueryDto,
+  ListCurrenciesQuerySchema,
+  ListCurrenciesResponseDto,
+  UpdateCurrencyRequest,
+  UpdateCurrencySchema,
+  type CreateCurrencyDto,
+  type ListCurrenciesQuery,
+  type UpdateCurrencyDto,
+} from './currencies.dto';
 import { CurrenciesService } from './currencies.service';
-import { SessionGuard } from '../../../common/guards/session.guard';
-import { PermissionsGuard } from '../../../common/guards/permissions.guard';
-import { OrganizationGuard } from '../../../common/guards/organization.guard';
 
 /**
- * Contrôleur HTTP de `currencies`.
- * Permissions vérifiées côté serveur (jamais l'UI).
+ * Contrôleur HTTP du référentiel `currencies`.
  */
 @ApiTags('reference/currencies')
-@Controller('v1/reference/currencies')
-@UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
+@ApiCookieAuth('sessionCookie')
+@Controller('reference/currencies')
 export class CurrenciesController {
   constructor(private readonly svc: CurrenciesService) {}
 
-  /** Liste paginée. */
+  // ══════════════════════════════════════════════════════════════════════════
+  // GET / — liste paginée
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Liste paginée des devises avec filtre `isEnabled`.
+   */
   @Get()
-  @ApiOperation({ summary: 'Liste' })
-  async list(@Query('limit') limit?: string) {
-    return this.svc.list({} as never, Number(limit) || 50);
+  @ApiOperation({
+    summary: 'Liste paginée des devises',
+    description:
+      'Retourne les devises avec recherche `q` sur le code et le nom, ' +
+      'filtre `isEnabled` et pagination keyset. Tri : `code ASC`.',
+  })
+  @ApiQuery({ type: ListCurrenciesQueryDto })
+  @ApiResponse({ status: 200, type: ListCurrenciesResponseDto })
+  @ApiResponse({ status: 400, description: 'Query invalide' })
+  @ApiResponse({ status: 401, description: 'Session absente ou expirée' })
+  async list(
+    @CurrentContext() ctx: RequestContext,
+    @Query(new ZodValidationPipe(ListCurrenciesQuerySchema))
+    query: ListCurrenciesQuery,
+  ): Promise<ListCurrenciesResponseDto> {
+    return this.svc.list(ctx, query);
   }
 
-  /** Détail par ID. */
-  @Get(':id')
-  @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
-    return this.svc.findById({} as never, id);
+  // ══════════════════════════════════════════════════════════════════════════
+  // GET /enabled — variante @Public() (AVANT :code)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Liste des devises **activées** (`is_enabled = TRUE`).
+   *
+   * ⚠️ **`@Public()`** — endpoint anonyme utilisé par le formulaire
+   *    d'inscription AVANT session.
+   */
+  @Get('enabled')
+  @Public()
+  @ApiOperation({
+    summary: 'Devises activées (public)',
+    description:
+      'Retourne les devises activées — endpoint anonyme utilisé par ' +
+      'le formulaire d’inscription. Pas de pagination.',
+  })
+  @ApiResponse({
+    status: 200,
+    type: [CurrencyResponse],
+    description: 'Liste des devises activées',
+  })
+  async listEnabled(
+    @CurrentContext() ctx: RequestContext,
+  ): Promise<CurrencyResponse[]> {
+    return this.svc.listEnabled(ctx);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // GET /:code — détail (DYNAMIQUE — DERNIER)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Retourne une devise par son code ISO 4217 alpha-3.
+   */
+  @Get(':code')
+  @ApiOperation({
+    summary: 'Détail d’une devise',
+    description:
+      'Retourne la devise identifiée par `:code` (ISO 4217 alpha-3, 3 ' +
+      'lettres majuscules).',
+  })
+  @ApiParam({
+    name: 'code',
+    description: 'Code ISO 4217 alpha-3',
+    example: 'XAF',
+  })
+  @ApiResponse({ status: 200, type: CurrencyResponse })
+  @ApiResponse({ status: 401, description: 'Session absente ou expirée' })
+  @ApiResponse({ status: 404, description: 'Devise introuvable' })
+  async findByCode(
+    @CurrentContext() ctx: RequestContext,
+    @Param('code') code: string,
+  ): Promise<CurrencyResponse> {
+    return this.svc.findByCode(ctx, code);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // POST / — création (PlatformRoleGuard local)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Crée une nouvelle devise.
+   *
+   * ⚠️ **`isEnabled` défaut `true`** — une devise créée est
+   *    immédiatement activée (contrairement à `countries`).
+   */
+  @Post()
+  @UseGuards(PlatformRoleGuard)
+  @RequirePermission('platform.manage_references')
+  @ApiOperation({
+    summary: 'Créer une devise (admin plateforme)',
+    description:
+      'Crée une nouvelle devise. `isEnabled = true` par défaut — la ' +
+      'devise est immédiatement sélectionnable. Requiert un rôle ' +
+      'plateforme actif.',
+  })
+  @ApiBody({ type: CreateCurrencyRequest })
+  @ApiResponse({ status: 201, type: CurrencyResponse })
+  @ApiResponse({ status: 400, description: 'Body invalide' })
+  @ApiResponse({ status: 401, description: 'Session absente ou expirée' })
+  @ApiResponse({
+    status: 403,
+    description: 'Rôle plateforme actif requis',
+  })
+  @ApiResponse({ status: 409, description: 'Code devise déjà existant' })
+  async create(
+    @CurrentContext() ctx: RequestContext,
+    @Body(new ZodValidationPipe(CreateCurrencySchema))
+    body: CreateCurrencyDto,
+  ): Promise<CurrencyResponse> {
+    return this.svc.create(ctx, body);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // PATCH /:code — mise à jour (PlatformRoleGuard local)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Met à jour partiellement une devise (patch).
+   *
+   * ⚠️ **`code` immuable** — exclu de `UpdateCurrencySchema`.
+   */
+  @Patch(':code')
+  @UseGuards(PlatformRoleGuard)
+  @RequirePermission('platform.manage_references')
+  @ApiOperation({
+    summary: 'Mettre à jour une devise (admin plateforme)',
+    description:
+      'Met à jour partiellement une devise. Le `code` est immuable. ' +
+      'Requiert un rôle plateforme actif.',
+  })
+  @ApiParam({ name: 'code', format: 'ISO 4217 alpha-3', example: 'XAF' })
+  @ApiBody({ type: UpdateCurrencyRequest })
+  @ApiResponse({ status: 200, type: CurrencyResponse })
+  @ApiResponse({ status: 400, description: 'Body invalide' })
+  @ApiResponse({ status: 401, description: 'Session absente ou expirée' })
+  @ApiResponse({
+    status: 403,
+    description: 'Rôle plateforme actif requis',
+  })
+  @ApiResponse({ status: 404, description: 'Devise introuvable' })
+  async update(
+    @CurrentContext() ctx: RequestContext,
+    @Param('code') code: string,
+    @Body(new ZodValidationPipe(UpdateCurrencySchema))
+    body: UpdateCurrencyDto,
+  ): Promise<CurrencyResponse> {
+    return this.svc.update(ctx, code, body);
+  }
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // DELETE /:code — suppression (PlatformRoleGuard local, 204)
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /**
+   * Supprime définitivement une devise.
+   *
+   * ⚠️ **FK bloquante** — la devise est référencée par de nombreuses
+   *    tables (`organizations.base_currency`, `exchange_rates`,
+   *    `invoices.currency`, etc.) → 409 Conflict si référencée.
+   */
+  @Delete(':code')
+  @UseGuards(PlatformRoleGuard)
+  @RequirePermission('platform.manage_references')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Supprimer une devise (admin plateforme)',
+    description:
+      'Supprime définitivement une devise. Échoue (409) si référencée ' +
+      'par une organisation, un taux de change, une facture, etc. ' +
+      'Pour « retirer » une devise d’usage, préférer ' +
+      '`PATCH { isEnabled: false }`.',
+  })
+  @ApiParam({ name: 'code', format: 'ISO 4217 alpha-3', example: 'EUR' })
+  @ApiResponse({ status: 204, description: 'Devise supprimée' })
+  @ApiResponse({ status: 401, description: 'Session absente ou expirée' })
+  @ApiResponse({
+    status: 403,
+    description: 'Rôle plateforme actif requis',
+  })
+  @ApiResponse({ status: 404, description: 'Devise introuvable' })
+  @ApiResponse({
+    status: 409,
+    description: 'Devise référencée par une autre table',
+  })
+  async delete(
+    @CurrentContext() ctx: RequestContext,
+    @Param('code') code: string,
+  ): Promise<void> {
+    return this.svc.delete(ctx, code);
   }
 }

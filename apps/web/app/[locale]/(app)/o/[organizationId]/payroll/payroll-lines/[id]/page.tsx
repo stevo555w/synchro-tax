@@ -1,35 +1,83 @@
-/**
- * Rôle : Page détail de `payroll_lines`. Affiche la ligne, son historique (audit_timeline) et les actions autorisées selon les permissions.
- *
- * Dépend de :
- *   - apps/web/features/payroll/payroll-lines/api.ts
- *   - apps/web/components/common/audit-timeline.tsx
- *
- * Ressources DB touchées : payroll_lines
- *
- * À implémenter :
- *   - export default async function PayrollLinesDetailPage({ params })
- *
- * À respecter :
- *   - Vérifier côté serveur que l'utilisateur a bien accès à cette ressource.
- *   - Afficher Not Found si la ressource n'existe pas OU n'est pas accessible (ne jamais révéler l'existence).
- *
- * Migrations d'origine : 0018_commerce_payroll
- */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
-export default async function DetailPage({
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+import { serverHttp } from '@/lib/api/server';
+import { isNotFound } from '@/lib/api/errors';
+import type { Locale } from '@/i18n/routing';
+
+type PayrollLine = {
+  id: string;
+  organization_id: string;
+  payroll_run_id: string;
+  employee_id: string;
+  gross_amount: string;
+  deductions_total: string;
+  net_amount: string;
+  deductions_detail: Record<string, unknown>;
+};
+
+export default async function PayrollLineDetailPage({
   params,
 }: {
-  params: Promise<{ locale: string; organizationId?: string; id: string }>;
+  params: Promise<{ locale: string; organizationId: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { locale, organizationId, id } = await params;
+  let line: PayrollLine;
+  try {
+    line = await serverHttp.get<PayrollLine>(
+      `/v1/organizations/${organizationId}/payroll/payroll-lines/${id}`,
+      { locale: locale as Locale },
+    );
+  } catch (error) {
+    if (isNotFound(error)) notFound();
+    throw error;
+  }
   return (
-    <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <PageHeader eyebrow="Paie · Lignes" title="Détail de la ligne" description={line.id} />
+      <dl className="grid gap-4 rounded-xl border p-5 sm:grid-cols-2">
+        <div>
+          <dt className="text-muted-foreground text-sm">Lot de paie</dt>
+          <dd className="mt-1 break-all font-medium">
+            <Link
+              className="text-primary hover:underline"
+              href={`/${locale}/o/${organizationId}/payroll/payroll-runs/${line.payroll_run_id}`}
+            >
+              {line.payroll_run_id}
+            </Link>
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground text-sm">Salarié</dt>
+          <dd className="mt-1 break-all font-medium">
+            <Link
+              className="text-primary hover:underline"
+              href={`/${locale}/o/${organizationId}/payroll/employees/${line.employee_id}`}
+            >
+              {line.employee_id}
+            </Link>
+          </dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground text-sm">Brut enregistré</dt>
+          <dd className="mt-1 font-medium">{line.gross_amount}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground text-sm">Retenues enregistrées</dt>
+          <dd className="mt-1 font-medium">{line.deductions_total}</dd>
+        </div>
+        <div>
+          <dt className="text-muted-foreground text-sm">Net enregistré</dt>
+          <dd className="mt-1 font-medium">{line.net_amount}</dd>
+        </div>
+        <div className="sm:col-span-2">
+          <dt className="text-muted-foreground text-sm">Détail des retenues enregistré</dt>
+          <dd className="mt-1 break-all font-mono text-sm">
+            {JSON.stringify(line.deductions_detail)}
+          </dd>
+        </div>
+      </dl>
+    </PageContainer>
   );
 }

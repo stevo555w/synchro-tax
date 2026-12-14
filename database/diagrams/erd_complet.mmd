@@ -133,10 +133,22 @@ erDiagram
     uuid user_id FK
     uuid invited_by FK
   }
+  catalog_item_attribute_values {
+    uuid catalog_item_id PK
+    uuid attribute_definition_id PK
+    uuid organization_id FK
+  }
+  catalog_item_images {
+    uuid id PK
+    uuid organization_id FK
+    uuid catalog_item_id FK
+  }
   catalog_items {
     uuid id PK
     uuid organization_id FK
     char currency FK
+    uuid category_id FK
+    text product_type_code FK
   }
   countries {
     char code PK
@@ -458,6 +470,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -511,6 +524,28 @@ erDiagram
     uuid role_id FK
     uuid granted_by FK
     uuid revoked_by FK
+  }
+  product_attribute_definitions {
+    uuid id PK
+    uuid organization_id FK
+  }
+  product_categories {
+    uuid id PK
+    uuid parent_id FK
+  }
+  organization_product_categories {
+    uuid organization_id PK, FK
+    uuid category_id PK, FK
+    uuid selected_by FK
+  }
+  product_type_suggestions {
+    uuid id PK
+    uuid organization_id FK
+    text suggested_type_code FK
+    uuid created_by FK
+  }
+  product_types {
+    text code PK
   }
   retention_policies {
     uuid id PK
@@ -591,9 +626,14 @@ erDiagram
     uuid id PK
     uuid user_id FK
   }
+  user_identity_providers {
+    uuid id PK
+    uuid user_id FK
+  }
   user_sessions {
     uuid id PK
     uuid user_id FK
+    uuid organization_id FK
     uuid device_id FK
   }
   users {
@@ -689,8 +729,13 @@ erDiagram
   organizations ||--o{ business_parties : "organization_id"
   identifier_schemes |o--o{ business_parties : "tax_identifier_scheme"
   users |o--o{ business_parties : "user_id"
+  product_attribute_definitions ||--o{ catalog_item_attribute_values : "attribute_definition_id"
+  catalog_items ||--o{ catalog_item_attribute_values : "catalog_item_id"
+  catalog_items ||--o{ catalog_item_images : "catalog_item_id"
+  organization_product_categories |o--o{ catalog_items : "organization_id + category_id"
   currencies ||--o{ catalog_items : "currency"
   organizations ||--o{ catalog_items : "organization_id"
+  product_types |o--o{ catalog_items : "product_type_code"
   currencies ||--o{ countries : "default_currency"
   locales ||--o{ countries : "default_locale"
   users ||--o{ credit_note_applications : "applied_by"
@@ -836,6 +881,7 @@ erDiagram
   tax_regimes ||--o{ organization_regime_assignments : "regime_id"
   account_plans |o--o{ organizations : "account_plan_id"
   currencies ||--o{ organizations : "base_currency"
+  users |o--o{ organizations : "closed_by"
   countries ||--o{ organizations : "country_code"
   users ||--o{ organizations : "created_by"
   tax_authorities |o--o{ organizations : "tax_authority_id"
@@ -864,6 +910,13 @@ erDiagram
   users |o--o{ platform_role_assignments : "revoked_by"
   roles ||--o{ platform_role_assignments : "role_id"
   users ||--o{ platform_role_assignments : "user_id"
+  organizations ||--o{ product_attribute_definitions : "organization_id"
+  organizations ||--o{ organization_product_categories : "organization_id"
+  product_categories ||--o{ organization_product_categories : "category_id"
+  product_categories |o--o{ product_categories : "parent_id"
+  users ||--o{ product_type_suggestions : "created_by"
+  organizations ||--o{ product_type_suggestions : "organization_id"
+  product_types |o--o{ product_type_suggestions : "suggested_type_code"
   users |o--o{ retention_policies : "confirmed_by"
   countries |o--o{ retention_policies : "country_code"
   permissions ||--o{ role_permissions : "permission_code"
@@ -894,8 +947,10 @@ erDiagram
   users |o--o{ tax_rule_sets : "validated_by"
   tax_rules ||--o{ tax_rule_test_cases : "rule_id"
   users ||--o{ user_consents : "user_id"
+  users ||--o{ user_identity_providers : "user_id"
   locales ||--o{ users : "locale"
   devices |o--o{ user_sessions : "device_id"
+  organizations |o--o{ user_sessions : "organization_id"
   users ||--o{ user_sessions : "user_id"
   countries ||--o{ ussd_sessions : "country_code"
   users |o--o{ ussd_sessions : "user_id"

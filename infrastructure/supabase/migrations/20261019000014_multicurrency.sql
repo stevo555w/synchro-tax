@@ -9,15 +9,6 @@
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
 
-INSERT INTO currencies (code, name, minor_unit, is_enabled) VALUES
-  ('XOF', 'Franc CFA (BCEAO)', 0, true),
-  ('EUR', 'Euro', 2, true),
-  ('USD', 'Dollar des États-Unis', 2, true)
-ON CONFLICT (code) DO NOTHING;
-
--- Énumération exchange rate source : fixed_parity, central_bank, provider, manual.
-CREATE TYPE exchange_rate_source AS ENUM ('fixed_parity','central_bank','provider','manual');
-
 -- Taux de change historisés avec leur source. La parité fixe du franc CFA avec l'euro est chargée.
 -- Ajout seul.
 CREATE TABLE exchange_rates (
@@ -40,9 +31,6 @@ CREATE INDEX exchange_rates_lookup_idx ON exchange_rates (base_currency, quote_c
 -- seul.
 CREATE TRIGGER exchange_rates_append_only BEFORE UPDATE OR DELETE ON exchange_rates FOR EACH ROW EXECUTE FUNCTION reject_mutation();
 
-INSERT INTO exchange_rates (base_currency, quote_currency, rate, rate_date, source, source_reference, is_fixed) VALUES
-  ('EUR', 'XAF', 655.9570000000, '1999-01-01', 'fixed_parity', 'Parité fixe officielle du franc CFA avec l''euro', true),
-  ('EUR', 'XOF', 655.9570000000, '1999-01-01', 'fixed_parity', 'Parité fixe officielle du franc CFA avec l''euro', true);
 
 -- Retourne le taux de conversion entre deux devises à une date, en direct, inverse ou via l'euro.
 -- NULL si aucun taux.

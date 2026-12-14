@@ -1,44 +1,128 @@
 /**
- * Rôle : Cas d'usage `post-journal-entry` de la feature ledger. Une transaction unique ; erreurs DB traduites ; audit de l'action. Expose execute(ctx, input) qui orchestre le dépôt + les services.
+ * Cas d'usage de comptabilisation explicite d'une écriture manuelle.
  *
- * Dépend de :
- *   - apps/api/src/features/ledger/ledger.module.ts
+ * La transition persistée, ses contrôles d'équilibre, de période et l'audit
+ * transactionnel appartiennent au repository d'écritures. Ce cas d'usage
+ * vérifie le contexte d'identité puis convertit les résultats discriminés du
+ * repository en erreurs HTTP stables.
  *
- * Ressources DB touchées : account_plans, ledger_accounts, accounting_category_accounts, journals, journal_entries, journal_lines
+ * À la différence d'une écriture d'origine Accounting, une écriture manuelle
+ * est créée comme brouillon par l'API Ledger et peut être postée ici. Aucun
+ * SQL ni audit secondaire n'est exécuté dans cette classe.
  *
- * À implémenter :
- *   - async execute(ctx: TenantContext, input: Post-journal-entryInput): Promise<Post-journal-entryResult
+ * Dépendances :
+ *   - `JournalEntriesRepository` pour la transition transactionnelle;
+ *   - `RequestContext` pour l'organisation, l'utilisateur et la corrélation;
+ *   - NestJS pour les exceptions HTTP.
  *
- * À respecter :
- *   - Idempotence si l'action peut être rejouée (création, transmission).
- *   - Ne jamais faire confiance à l'input client pour un identifiant.
- *   - Toute transition de statut valide state_transitions en base.
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Ressources DB indirectes : `journal_entries`, `journal_lines`,
+ * `accounting_periods`, `fiscal_years`, `ledger_accounts`, `audit_events`.
  */
-import { Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
 
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
+import { JournalEntriesRepository } from '../journal-entries/journal-entries.repository';
+
+/**
+ * Identifie l'écriture manuelle à comptabiliser.
+ */
 export interface PostJournalEntryInput {
-  // TODO: champs d'entrée
+  /** UUID de l'écriture brouillon. */
+  journalEntryId: string;
 }
 
-export interface PostJournalEntryResult {
-  // TODO: champs de sortie
-}
-
-/** Cas d'usage `post-journal-entry` — transaction unique, audit. */
+/**
+ * Orchestre la transition métier et expose son résultat au contrôleur.
+ */
 @Injectable()
 export class PostJournalEntryUseCase {
   /**
-   * Exécute le cas d'usage.
+   * @param journalEntries Repository qui verrouille et comptabilise l'écriture.
+   */
+  constructor(private readonly journalEntries: JournalEntriesRepository) {}
+
+  /**
+   * Comptabilise une écriture manuelle dans la période comptable ouverte.
    *
-   * @param _ctx Contexte tenant
-   * @param _input Données d'entrée validées
+   * @param ctx Contexte d'identité et d'organisation.
+   * @param input Identifiant de l'écriture à poster.
+   * @returns UUID de l'écriture comptabilisée.
+   * @throws InternalServerErrorException si l'identité ou l'organisation
+   * manque malgré les guards.
+   * @throws NotFoundException si l'écriture n'existe pas dans ce tenant.
+   * @throws ConflictException si la période est fermée ou si l'écriture n'est
+   * pas un brouillon.
    */
   async execute(
-    _ctx: unknown,
-    _input: PostJournalEntryInput,
-  ): Promise<PostJournalEntryResult> {
-    throw new Error('Not implemented: post-journal-entry');
+    ctx: RequestContext,
+    input: PostJournalEntryInput,
+  ): Promise<{ id: string }> {
+    if (!ctx.userId || !ctx.organizationId) {
+      throw new InternalServerErrorException(
+        'PostJournalEntryUseCase : userId et organizationId requis.',
+      );
+    }
+
+    const result = await this.journalEntries.postDraft(
+      ctx,
+      ctx.organizationId,
+      input.journalEntryId,
+      ctx.userId,
+      ctx.correlationId,
+    );
+    if (result.kind === 'posted') return { id: result.id };
+    if (result.kind === 'not-found') throw this.notFound();
+    if (result.kind === 'period-closed') throw this.periodUnavailable();
+    throw this.notDraft();
+  }
+
+  /**
+   * Construit l'erreur stable d'écriture absente ou hors tenant.
+   *
+   * @returns Erreur HTTP 404 avec le code `journal_entries.not_found`.
+   */
+  private notFound(): NotFoundException {
+    return new NotFoundException({
+      type: 'https://guc.cm/errors/not-found',
+      title: 'Écriture de journal introuvable',
+      status: 404,
+      detail: 'Aucune écriture ne correspond à cet identifiant.',
+      code: 'journal_entries.not_found',
+    });
+  }
+
+  /**
+   * Construit le conflit lorsque la date ne se trouve pas dans une période ouverte.
+   *
+   * @returns Erreur HTTP 409 de période comptable indisponible.
+   */
+  private periodUnavailable(): ConflictException {
+    return new ConflictException({
+      type: 'https://guc.cm/errors/conflict',
+      title: 'Période comptable indisponible',
+      status: 409,
+      detail: 'L’écriture doit appartenir à une période comptable ouverte.',
+      code: 'accounting_periods.no_open_period_for_date',
+    });
+  }
+
+  /**
+   * Construit le conflit lorsque l'écriture n'est pas à l'état brouillon.
+   *
+   * @returns Erreur HTTP 409 de transition non permise.
+   */
+  private notDraft(): ConflictException {
+    return new ConflictException({
+      type: 'https://guc.cm/errors/conflict',
+      title: 'Écriture non comptabilisable',
+      status: 409,
+      detail: 'Seule une écriture brouillon peut être comptabilisée.',
+      code: 'journal_entries.not_draft',
+    });
   }
 }

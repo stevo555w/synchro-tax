@@ -1,0 +1,107 @@
+## Ce qui manque dans le README (deltas à ajouter)
+
+### A. Nouvelle Vague 7 — `marketplace` (feature séparée, absente du tree mais référencée)
+
+Le README ne mentionne `marketplace` que comme `publishMarketplace` côté organizations. **En réalité c'est un feature module distinct** avec 5 fichiers + specs :
+
+- [ ] `apps/api/src/features/marketplace/marketplace.dto.ts` — **NEW**
+- [ ] `apps/api/src/features/marketplace/marketplace.repository.ts` — **NEW** (lit `v_public_organizations`, aucun bypass RLS nécessaire : la vue filtre)
+- [ ] `apps/api/src/features/marketplace/marketplace.service.ts` — **NEW**
+- [ ] `apps/api/src/features/marketplace/marketplace.controller.ts` — **NEW** (`@Public()` × 3 : `GET /v1/marketplace/organizations`, `GET /v1/marketplace/organizations/:slug`, `GET /v1/marketplace/org-by-slug/:slug/lookup`)
+- [ ] `apps/api/src/features/marketplace/marketplace.module.ts` — **NEW**
+- [ ] 2 specs (service, controller) — **NEW**
+
+### B. Nouvelle Vague 8 — Wiring + i18n
+
+- [ ] `apps/api/src/app.module.ts` — **UPDATE** : `imports: [ …, MarketplaceModule, OrganizationsModule ]`
+- [ ] `apps/api/messages/{fr,en,es,pt,ar}.json` — **UPDATE** : 9 clés × 5 langues :
+  ```
+  invitations.not_found, invitations.expired, invitations.wrong_recipient,
+  invitations.already_accepted, invitations.missing_role,
+  memberships.already_member, parties.already_member,
+  marketplace.organization_not_found, auth.required
+  ```
+
+### C. Note frontend (hors scope de ce README)
+
+Ajouter une section « Frontend — voir README `apps/web` » avec les 12 fichiers :
+
+- `apps/web/proxy.ts` (update — sous-domaines + 404)
+- `marketplace/page.tsx`, `marketplace/[slug]/page.tsx`
+- `login/[slug]/page.tsx`, `register/[slug]/page.tsx`
+- `portal/[slug]/layout.tsx`, `portal/[slug]/page.tsx`
+- `me/organizations/page.tsx`
+- `o/[orgId]/settings/branding/page.tsx`, `o/[orgId]/marketplace/settings/page.tsx`
+- `me/invitations/[token]/page.tsx`
+- `features/{marketplace,me/organizations,organizations/branding}/api.ts`
+
+### D. Corrections dans les vagues existantes
+
+- **Vague 5** — retirer l'ambiguïté sur `invitations.controller.ts` : les routes `GET /v1/invitations/:token/preview` et `POST /v1/invitations/:token/accept` **restent dans ce contrôleur** avec `@Public()` (elles ne vont PAS dans `auth.controller.ts`). Auth ne gère que `login/:slug` et `register/:slug`.
+
+- **Vague 2** — confirmer le **nom exact** de la méthode de consommation dans `invitations.repository.ts` :
+  - Ancien doc : `markAcceptedByParty`
+  - Nouveau design : `markAccepted`
+  - ⚠️ **Ouvrir le fichier et vérifier lequel est écrit** — garder `markAccepted` (plus générique, fonctionne pour staff ET party).
+
+- **Prérequis bloquants** — ajouter :
+
+  ```
+  - Vérifier que `invitations.repository.ts` expose `findByTokenHash` ET `markAccepted`
+    AVANT de coder `PreviewInvitationUseCase` / `AcceptInvitationUseCase`.
+    Ces 2 méthodes utilisent `queryOneAsSystem` (bypass RLS).
+  ```
+
+- **Vérification globale** — ajouter dans chaque bloc :
+
+  ```bash
+  pnpm --filter web typecheck
+  pnpm db:refresh   # doit rester 24/24 PASS
+  ```
+
+- **Règles invariantes** — préciser dans règle 5 :
+  ```
+  Bypass RLS = `queryOneAsSystem` UNIQUEMENT pour :
+    - invitations.findByTokenHash
+    - invitations.markAccepted
+    - organizations.findByIdSystem
+    - organizations.listUserOrgIds
+  ```
+
+---
+
+## Ce qui est déjà correctement couvert (ne pas dupliquer)
+
+- ✅ `MyOrganizationsController` + `MyOrganizationsService` + `MyOrganizationsRepository` dans Vague 6
+- ✅ `PreviewInvitationUseCase`, `AcceptInvitationUseCase`, `InviteMemberUseCase`, `VerifyIdentifierUseCase`, `RevokeAccessUseCase` dans Vague 4/Vague 6
+- ✅ `findByIdSystem`, `findBySlug`, `updateBranding`, `setMarketplacePublished` dans Vague 2
+- ✅ DTOs branding + publish dans Vague 1
+- ✅ `BusinessPartiesRepository.findByOrgAndUser` / `createForUser` dans Prérequis
+- ✅ `OrganizationMembershipsRepository.findByOrgAndUser` dans Prérequis
+
+---
+
+## Ce que tu dois faire maintenant
+
+1. **Patcher le README en place** (6 éditions courtes) :
+   - Ajouter « Vague 7 — marketplace » (5 fichiers + 2 specs)
+   - Ajouter « Vague 8 — app.module + i18n » (1 update module + 5 fichiers i18n)
+   - Ajouter « Frontend — voir README web » (12 fichiers, note)
+   - Corriger Vague 5 (invitations endpoint = `invitations.controller.ts`, pas auth)
+   - Corriger Vague 2 (nom `markAccepted`, pas `markAcceptedByParty`)
+   - Ajouter `pnpm --filter web typecheck` + `pnpm db:refresh` dans les vérifs
+
+2. **Vérifier 2 choses dans le code existant** avant Vague 0 :
+
+   ```bash
+   grep -n "markAccepted\|markAcceptedByParty" \
+     apps/api/src/features/organizations/invitations/invitations.repository.ts
+   grep -n "findByTokenHash" \
+     apps/api/src/features/organizations/invitations/invitations.repository.ts
+   ```
+
+   → Aligner le nom sur `markAccepted` (plus générique) si l'ancien doc a laissé un résidu.
+
+3. **Ensuite, Vague 0** : générer `organizations.permissions.ts` avec les codes corrigés (`organization.read`, `organization.update`, `members.read`, `members.manage`, `accounting.close_period`).
+
+Dis-moi quand le README est patché → je démarre Vague 0.

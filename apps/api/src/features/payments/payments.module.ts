@@ -20,12 +20,38 @@
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../../database/database.module';
 import { CommonModule } from '../../common/common.module';
+import { PaymentAttemptsController } from './payment-attempts/payment-attempts.controller';
+import { PaymentAttemptsRepository } from './payment-attempts/payment-attempts.repository';
+import { PaymentAttemptsService } from './payment-attempts/payment-attempts.service';
+import { PaymentEventsController } from './payment-events/payment-events.controller';
+import { PaymentEventsRepository } from './payment-events/payment-events.repository';
+import { PaymentEventsService } from './payment-events/payment-events.service';
+import { PaymentReceiptsController } from './payment-receipts/payment-receipts.controller';
+import { PaymentReceiptsRepository } from './payment-receipts/payment-receipts.repository';
+import { PaymentReceiptsService } from './payment-receipts/payment-receipts.service';
+import { PaymentProvidersController } from './payment-providers/payment-providers.controller';
+import { PaymentProvidersRepository } from './payment-providers/payment-providers.repository';
+import { PaymentProvidersService } from './payment-providers/payment-providers.service';
 
 /** Module Payments — providers/controllers à déclarer. */
 @Module({
   imports: [DatabaseModule, CommonModule],
-  providers: [],
-  controllers: [],
+  providers: [
+    PaymentAttemptsRepository,
+    PaymentAttemptsService,
+    PaymentEventsRepository,
+    PaymentEventsService,
+    PaymentReceiptsRepository,
+    PaymentReceiptsService,
+    PaymentProvidersRepository,
+    PaymentProvidersService,
+  ],
+  controllers: [
+    PaymentAttemptsController,
+    PaymentEventsController,
+    PaymentReceiptsController,
+    PaymentProvidersController,
+  ],
   exports: [],
 })
 export class PaymentsModule {}

@@ -16,7 +16,7 @@
  *   - Ne JAMAIS autoriser l'écriture directe de `id`, `attempts`,
  *     `max_attempts`, `created_at`, `expires_at`, `consumed_at`,
  *     `code_hash`, `user_id` — colonnes gérées par le serveur.
- *   - L'endpoint `POST /v1/auth/verify-contact` accepte uniquement
+ *   - L'endpoint `POST /v1/auth/verify` accepte uniquement
  *     `signup` et `contact_change` comme purposes (voir
  *     `VERIFY_CONTACT_ALLOWED_PURPOSES`). Les autres flux
  *     (`password_reset`, `sensitive_action`) ont leurs propres endpoints.
@@ -59,7 +59,7 @@ export const CHALLENGE_PURPOSES = [
 export type ChallengePurpose = (typeof CHALLENGE_PURPOSES)[number];
 
 /**
- * Purposes acceptés par l'endpoint `POST /v1/auth/verify-contact`.
+ * Purposes acceptés par l'endpoint `POST /v1/auth/verify`.
  * Les autres (`password_reset`, `sensitive_action`) sont traités par
  * leurs endpoints dédiés (`/password-reset/confirm`, `/me/mfa/challenge`).
  */
@@ -79,7 +79,7 @@ const PHONE_E164_REGEX = /^\+[1-9][0-9]{7,14}$/;
 // ══════════════════════════════════════════════════════════════════════════════
 
 /**
- * Corps de `POST /v1/auth/verify-contact`.
+ * Corps de `POST /v1/auth/verify`.
  *
  * Le client fournit l'identifiant visé (`email` XOR `phoneE164`) et le
  * code reçu. Le serveur résout l'utilisateur, retrouve les challenges
@@ -90,7 +90,7 @@ const PHONE_E164_REGEX = /^\+[1-9][0-9]{7,14}$/;
  * en entrée éviterait au client de deviner, mais c'est inutile — un
  * code valide est un code valide, quelle que soit l'intention.
  */
-export const VerifyContactSchema = z
+export const VerifySchema = z
   .object({
     email: z
       .string()
@@ -110,7 +110,7 @@ export const VerifyContactSchema = z
     message: 'Fournir exactement un des deux champs : email OU phoneE164',
   });
 
-export type VerifyContactDto = z.infer<typeof VerifyContactSchema>;
+export type VerifyDto = z.infer<typeof VerifySchema>;
 
 // ══════════════════════════════════════════════════════════════════════════════
 // CLASS-VALIDATOR DTOs (uniquement pour OpenAPI)
@@ -121,9 +121,9 @@ export type VerifyContactDto = z.infer<typeof VerifyContactSchema>;
 // n'existent que pour `@ApiBody` / `@ApiResponse` et la génération OpenAPI.
 
 /**
- * Corps OpenAPI de `POST /v1/auth/verify-contact`.
+ * Corps OpenAPI de `POST /v1/auth/verify`.
  */
-export class VerifyContactRequest {
+export class VerifyRequest {
   @ApiPropertyOptional({
     description: 'Email à vérifier (exactement un de email/phoneE164).',
     example: 'amina@example.cm',
@@ -156,13 +156,13 @@ export class VerifyContactRequest {
 }
 
 /**
- * Réponse de `POST /v1/auth/verify-contact` en cas de succès.
+ * Réponse de `POST /v1/auth/verify` en cas de succès.
  *
  * Le client utilise `purpose` pour savoir quelle suite donner (rediriger
  * vers la page de login si `signup`, rafraîchir le profil si
  * `contact_change`).
  */
-export class VerifyContactResponse {
+export class VerifyResponse {
   @ApiProperty({ example: true })
   verified!: true;
 

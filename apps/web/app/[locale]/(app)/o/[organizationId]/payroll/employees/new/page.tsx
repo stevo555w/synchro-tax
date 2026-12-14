@@ -1,25 +1,32 @@
-/**
- * Rôle : Page de création de `employees`. Monte le formulaire.
- *
- * Dépend de :
- *   - apps/web/features/payroll/employees/employees-form.tsx
- *
- * Ressources DB touchées : employees
- *
- * À implémenter :
- *   - export default function EmployeesNewPage()
- *
- * À respecter :
- *   - Le formulaire valide côté client pour l'UX, mais le serveur reste l'autorité finale.
- *
- * Migrations d'origine : 0018_commerce_payroll
- */
-/** Page création — squelette à compléter avec le formulaire réel. */
-export default function NewPage() {
+import Link from 'next/link';
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+
+export default async function NewEmployeePage({
+  params,
+}: {
+  params: Promise<{ locale: string; organizationId: string }>;
+}) {
+  const { locale, organizationId } = await params;
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">Nouveau — new</h1>
-      <p className="text-muted-foreground text-sm">Formulaire à implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <PageHeader
+        eyebrow="Paie · Salariés"
+        title="Ajout indisponible"
+        description="L’API permet de consulter les salariés, mais n’expose pas de route pour en créer."
+      />
+      <div className="max-w-2xl rounded-xl border p-5">
+        <p className="text-muted-foreground text-sm">
+          Aucun salarié n’a été ajouté. La création sera possible lorsque le backend exposera cette
+          opération.
+        </p>
+        <Link
+          className="mt-4 inline-flex rounded-md border px-4 py-2 text-sm"
+          href={`/${locale}/o/${organizationId}/payroll/employees`}
+        >
+          Retour au registre
+        </Link>
+      </div>
+    </PageContainer>
   );
 }

@@ -1,7 +1,20 @@
 {
-  "name": "@guc/contracts",
+  "name": "@workspace/contracts",
   "version": "0.1.0",
+  "type": "module",
   "private": true,
-  "main": "src/index.ts",
-  "types": "src/index.ts"
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./api": "./src/api.ts",
+    "./resources": "./src/resources.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@workspace/typescript-config": "workspace:*",
+    "typescript": "^5"
+  }
 }

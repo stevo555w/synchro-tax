@@ -1,35 +1,67 @@
-/**
- * Rôle : Page détail de `employees`. Affiche la ligne, son historique (audit_timeline) et les actions autorisées selon les permissions.
- *
- * Dépend de :
- *   - apps/web/features/payroll/employees/api.ts
- *   - apps/web/components/common/audit-timeline.tsx
- *
- * Ressources DB touchées : employees
- *
- * À implémenter :
- *   - export default async function EmployeesDetailPage({ params })
- *
- * À respecter :
- *   - Vérifier côté serveur que l'utilisateur a bien accès à cette ressource.
- *   - Afficher Not Found si la ressource n'existe pas OU n'est pas accessible (ne jamais révéler l'existence).
- *
- * Migrations d'origine : 0018_commerce_payroll
- */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
-export default async function DetailPage({
+import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+import { serverHttp } from '@/lib/api/server';
+import { isNotFound } from '@/lib/api/errors';
+import type { Locale } from '@/i18n/routing';
+
+type Employee = {
+  id: string;
+  organization_id: string;
+  employee_number: string;
+  full_name: string;
+  position_title: string | null;
+  hire_date: string;
+  end_date: string | null;
+  created_at: string;
+};
+
+export default async function EmployeeDetailPage({
   params,
 }: {
-  params: Promise<{ locale: string; organizationId?: string; id: string }>;
+  params: Promise<{ locale: string; organizationId: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { locale, organizationId, id } = await params;
+  let employee: Employee;
+  try {
+    employee = await serverHttp.get<Employee>(
+      `/v1/organizations/${organizationId}/payroll/employees/${id}`,
+      { locale: locale as Locale },
+    );
+  } catch (error) {
+    if (isNotFound(error)) notFound();
+    throw error;
+  }
+  const rows = [
+    ['Matricule', employee.employee_number],
+    ['Nom complet', employee.full_name],
+    ['Fonction', employee.position_title ?? 'Non renseignée'],
+    ['Date d’embauche', employee.hire_date],
+    ['Date de fin', employee.end_date ?? 'En poste'],
+    ['Enregistré le', new Date(employee.created_at).toLocaleString(locale)],
+  ];
   return (
-    <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <Link
+        className="text-primary text-sm hover:underline"
+        href={`/${locale}/o/${organizationId}/payroll/employees`}
+      >
+        ← Registre des salariés
+      </Link>
+      <PageHeader
+        eyebrow="Paie · Salariés"
+        title={employee.full_name}
+        description={`Matricule ${employee.employee_number}`}
+      />
+      <dl className="grid gap-4 rounded-xl border p-5 sm:grid-cols-2">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt className="text-muted-foreground text-sm">{label}</dt>
+            <dd className="mt-1 break-all font-medium">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </PageContainer>
   );
 }

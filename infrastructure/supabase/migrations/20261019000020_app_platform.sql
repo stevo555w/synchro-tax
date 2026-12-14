@@ -59,24 +59,7 @@ CREATE TABLE api_rate_limit_policies (
   description text NOT NULL
 );
 
--- ---------------------------------------------------------------------------
--- Annuaire des applications (App Store)
--- ---------------------------------------------------------------------------
-INSERT INTO state_transitions (entity, from_state, to_state) VALUES
-  ('app_listing', 'draft', 'in_review'),
-  ('app_listing', 'in_review', 'draft'),
-  ('app_listing', 'in_review', 'published'),
-  ('app_listing', 'published', 'suspended'),
-  ('app_listing', 'suspended', 'published'),
-  ('app_listing', 'published', 'retired'),
-  ('app_listing', 'suspended', 'retired'),
-  ('app_installation', 'pending', 'active'),
-  ('app_installation', 'active', 'suspended'),
-  ('app_installation', 'suspended', 'active'),
-  ('app_installation', 'pending', 'uninstalled'),
-  ('app_installation', 'active', 'uninstalled'),
-  ('app_installation', 'suspended', 'uninstalled')
-ON CONFLICT DO NOTHING;
+
 
 -- Annuaire des applications : connecteurs, extensions et applications personnalisées. Équivalent
 -- d'un magasin d'applications avec revue avant publication.
@@ -87,6 +70,8 @@ CREATE TABLE app_listings (
   developer_name text NOT NULL,
   summary text NOT NULL CHECK (char_length(summary) <= 300),
   description text,
+  logo_url  text CHECK (logo_url IS NULL OR logo_url ~ '^https://'),
+  cover_url text CHECK (cover_url IS NULL OR cover_url ~ '^https://'),
   kind text NOT NULL CHECK (kind IN ('connector','extension','custom')),
   visibility text NOT NULL CHECK (visibility IN ('public','private','custom')),
   status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','in_review','published','suspended','retired')),
@@ -112,6 +97,13 @@ CREATE TRIGGER app_listings_set_updated_at BEFORE UPDATE ON app_listings FOR EAC
 -- BEFORE update : Contrôle des transitions d'état de l'entité app_listing selon state_transitions.
 CREATE TRIGGER app_listings_transition BEFORE UPDATE ON app_listings FOR EACH ROW EXECUTE FUNCTION enforce_state_transition('app_listing', 'status');
 
+COMMENT ON COLUMN app_listings.logo_url IS
+  'URL HTTPS du logo de l''application, affiché dans l''annuaire et les installations.';
+COMMENT ON COLUMN app_listings.cover_url IS
+  'URL HTTPS de l''image de couverture (bannière de la fiche application).';
+
+
+  
 -- Catalogue des sujets de webhook (déclaré avant app_versions qui y fait référence).
 CREATE TABLE webhook_topics (
   code text PRIMARY KEY CHECK (code ~ '^[a-z_]+/[a-z_]+$'),

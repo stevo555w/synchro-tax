@@ -31,11 +31,17 @@ CREATE TABLE devices (
   label text CHECK (label IS NULL OR char_length(label) <= 120),
   push_token_reference text,
   app_version text CHECK (app_version IS NULL OR char_length(app_version) <= 40),
+  client_device_id uuid,
   last_seen_at timestamptz NOT NULL DEFAULT now(),
   created_at timestamptz NOT NULL DEFAULT now(),
   revoked_at timestamptz
 );
 CREATE INDEX devices_user_idx ON devices (user_id) WHERE revoked_at IS NULL;
+CREATE UNIQUE INDEX devices_user_client_device_idx
+  ON devices (user_id, client_device_id)
+  WHERE client_device_id IS NOT NULL;
+COMMENT ON COLUMN devices.client_device_id IS
+  'Identifiant opaque du navigateur, distinct de la clé primaire et unique par utilisateur.';
 
 ALTER TABLE user_sessions ADD COLUMN device_id uuid REFERENCES devices (id);
 CREATE INDEX user_sessions_device_idx ON user_sessions (device_id) WHERE device_id IS NOT NULL;

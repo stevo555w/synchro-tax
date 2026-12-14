@@ -125,28 +125,6 @@ CREATE TABLE outbox_events (
 );
 CREATE INDEX outbox_events_pending_idx ON outbox_events (available_at) WHERE published_at IS NULL;
 
--- Journal des échanges avec les systèmes externes, sans secrets ni contenu complet. Append-only.
-CREATE TABLE integration_exchanges (
-  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  connection_id uuid NOT NULL REFERENCES integration_connections (id),
-  direction exchange_direction NOT NULL,
-  operation text NOT NULL,
-  correlation_id uuid,
-  related_object_type text,
-  related_object_id uuid,
-  request_meta jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(request_meta) = 'object'),
-  response_meta jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(response_meta) = 'object'),
-  http_status integer CHECK (http_status IS NULL OR http_status BETWEEN 100 AND 599),
-  error_code text,
-  duration_ms integer CHECK (duration_ms IS NULL OR duration_ms >= 0),
-  occurred_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX integration_exchanges_connection_idx ON integration_exchanges (connection_id, occurred_at DESC);
-CREATE INDEX integration_exchanges_object_idx ON integration_exchanges (related_object_type, related_object_id) WHERE related_object_id IS NOT NULL;
--- BEFORE delete or update : Refuse toute modification ou suppression : sert aux tables en ajout
--- seul.
-CREATE TRIGGER integration_exchanges_append_only BEFORE UPDATE OR DELETE ON integration_exchanges FOR EACH ROW EXECUTE FUNCTION reject_mutation();
-
 -- Clés d'idempotence des requêtes d'écriture de l'API, avec réponse mémorisée jusqu'à expiration.
 CREATE TABLE api_idempotency_keys (
   user_id uuid NOT NULL REFERENCES users (id),

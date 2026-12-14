@@ -13,12 +13,12 @@
  *     accède à `localStorage` / `matchMedia`.
  *   - `attribute="class"` → tailwind `dark:` fonctionne via la classe
  *     `.dark` sur `<html>`.
- *   - `defaultTheme="system"` → respecte la préférence OS par défaut.
+ *   - `defaultTheme="light"` → démarre sur la palette claire de DESIGN.md.
  *   - `enableSystem` → permet le mode "système" explicite.
  *   - `disableTransitionOnChange` → évite le flash de transition CSS
  *     quand on bascule (FOUC).
- *   - `scriptProps.type` conditionnel → évite l'exécution du script
- *     d'initialisation côté SSR (où `window` n'existe pas).
+ *   - Le script d'initialisation intégré à `next-themes` applique le
+ *     thème persisté avant le premier affichage, y compris au rechargement.
  *   - Le raccourci `D` est **ignoré** dans :
  *       - les champs de saisie (`INPUT`, `TEXTAREA`, `SELECT`),
  *       - les éléments `contentEditable`,
@@ -38,12 +38,9 @@ function ThemeProvider({ children, ...props }: React.ComponentProps<typeof NextT
   return (
     <NextThemesProvider
       attribute="class"
-      defaultTheme="system"
+      defaultTheme="light"
       enableSystem
       disableTransitionOnChange
-      scriptProps={{
-        type: typeof window === 'undefined' ? 'text/javascript' : 'text/plain',
-      }}
       {...props}
     >
       <ThemeHotkey />
@@ -83,7 +80,7 @@ function ThemeHotkey() {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
 
       // Touche `D` (insensible à la casse)
-      if (event.key.toLowerCase() !== 'd') return;
+      if (typeof event.key !== 'string' || event.key.toLowerCase() !== 'd') return;
 
       // Ne pas interférer avec la saisie
       if (isTypingTarget(event.target)) return;

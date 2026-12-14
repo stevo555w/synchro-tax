@@ -58,6 +58,7 @@ describe('RegisterUseCase', () => {
   let consents: ReturnType<typeof makeConsents>;
   let challenges: ReturnType<typeof makeChallenges>;
   let password: ReturnType<typeof makePassword>;
+  let linkWatch: { issue: ReturnType<typeof vi.fn> };
   let useCase: RegisterUseCase;
 
   function makeUsersRepo() {
@@ -71,22 +72,23 @@ describe('RegisterUseCase', () => {
     return { recordConsent: vi.fn() };
   }
   function makeChallenges() {
-    return { createChallenge: vi.fn() };
+    return { createForDelivery: vi.fn() };
   }
   function makePassword() {
     return { validate: vi.fn(), hash: vi.fn() };
   }
-
   beforeEach(() => {
     users = makeUsersRepo();
     consents = makeConsents();
     challenges = makeChallenges();
     password = makePassword();
+    linkWatch = { issue: vi.fn(async (id: string) => `watch-${id}`) };
     useCase = new RegisterUseCase(
       users as never,
       consents as never,
       challenges as never,
       password as never,
+      linkWatch as never,
     );
   });
 
@@ -130,13 +132,12 @@ describe('RegisterUseCase', () => {
     );
   });
 
-  it('succès complet : user + 2 consentements + 1 challenge email', async () => {
+  it('succès complet : user + consentements + livraison email mise en file', async () => {
     users.findByEmail.mockResolvedValue(null);
     users.create.mockResolvedValue(makeUserRow());
     password.hash.mockResolvedValue('$argon2id$new$hash');
-    challenges.createChallenge.mockResolvedValue({
+    challenges.createForDelivery.mockResolvedValue({
       challengeId: 'c1',
-      code: '123456',
     });
 
     const result = await useCase.execute(makeCtx(), baseInput);
@@ -149,26 +150,37 @@ describe('RegisterUseCase', () => {
       }),
     );
     expect(consents.recordConsent).toHaveBeenCalledTimes(2);
-    expect(result.challenges).toHaveLength(1);
-    expect(result.challenges[0].channel).toBe('email');
-    expect(result.challenges[0].code).toBe('123456');
+    expect(result).not.toHaveProperty('challenges');
+    expect(result.linkWatchIds).toEqual({ email: 'watch-c1' });
+    expect(challenges.createForDelivery).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'new-user-uuid' }),
+      expect.objectContaining({
+        channel: 'email',
+        purpose: 'signup',
+        target: 'amina@example.cm',
+      }),
+    );
   });
 
-  it('succès : challenges email + phone si les deux fournis', async () => {
+  it('succès : email + téléphone sont tous deux mis en file', async () => {
     users.findByEmail.mockResolvedValue(null);
     users.findByPhone.mockResolvedValue(null);
     users.create.mockResolvedValue(makeUserRow({ phoneE164: '+237655000000' }));
     password.hash.mockResolvedValue('$argon2id$new$hash');
-    challenges.createChallenge
-      .mockResolvedValueOnce({ challengeId: 'c1', code: '111111' })
-      .mockResolvedValueOnce({ challengeId: 'c2', code: '222222' });
+    challenges.createForDelivery
+      .mockResolvedValueOnce({ challengeId: 'c1' })
+      .mockResolvedValueOnce({ challengeId: 'c2' });
 
     const result = await useCase.execute(makeCtx(), {
       ...baseInput,
       phoneE164: '+237655000000',
     });
 
-    expect(result.challenges).toHaveLength(2);
-    expect(result.challenges.map((c) => c.channel)).toEqual(['email', 'phone']);
+    expect(challenges.createForDelivery).toHaveBeenCalledTimes(2);
+    expect(result).not.toHaveProperty('challenges');
+    expect(result.linkWatchIds).toEqual({
+      email: 'watch-c1',
+      phone: 'watch-c2',
+    });
   });
 });

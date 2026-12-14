@@ -1,171 +1,194 @@
-# Rôle des 4 services FastAPI du GUC
+# Services FastAPI du GUC
 
-Chaque service a une **frontière métier justifiée** (ADR 0002). Ce sont des **services purs, sans état, sans accès direct à la base** — NestJS reste l'unique écrivain.
+Catalogue des quatre services internes. Les contrats HTTP détaillés, exemples,
+limites et procédures d'exploitation se trouvent dans le README de chaque
+service.
 
----
+## Source de vérité et périmètre
 
-## 1. `tax-engine` — Moteur de calcul fiscal
+Le schéma courant est défini par [`database/migrations`](../../database/migrations).
+La documentation de déploiement confirme que `database/migrations` est la source
+et que `infrastructure/supabase/migrations` en est une copie exportée. Les
+contrats ci-dessous suivent notamment les migrations `0001_foundation`,
+`0004_accounting`, `0005_tax_reference`, `0006_invoicing`,
+`0007_tax_declarations`, `0008_payments_links`, `0014_multicurrency`,
+`0016_declarations_advanced`, `0017_treasury_ledger` et
+`0038_accounting_category_scopes`.
 
-| Aspect | Détail |
-|---|---|
-| **Rôle** | Évaluer les **formules fiscales structurées** stockées dans `tax_rules.formula` (JSON) sur des entrées fournies par NestJS, et retourner le montant calculé + l'explication pas à pas + la version de règle utilisée. |
-| **Ce qu'il fait** | • Parse une formule JSON (opérations, taux, seuils, conditions)<br>• Applique la formule aux entrées<br>• Génère une explication lisible (étape par étape) pour l'audit<br>• Valide une règle contre ses `tax_rule_test_cases`<br>• Retourne `result_amount`, `explanation`, `rule_version` |
-| **Ce qu'il ne fait pas** | • Aucune lecture/écriture DB<br>• Aucune décision sur "officiel ou non" (`is_official` est fixé par NestJS après validation)<br>• Aucune persistance : NestJS écrit `tax_calculations` avec le résultat reçu |
-| **Pourquoi séparé** | • **Reproductibilité** : même règle + mêmes entrées = même résultat (testable isolément)<br>• **Pure function** : peut tourner sans DB, dans un sandbox<br>• **Testabilité** : on teste les formules contre les `tax_rule_test_cases` sans DB<br>• **Sécurité** : isole l'exécution de formules JSON (pas de risque d'injection SQL) |
-| **Routes** | `POST /v1/calculate`, `POST /v1/run-test-cases`, `GET /health` |
-| **Appelé par** | `apps/api/src/features/tax/use-cases/calculate.use-case.ts` et `publish-rule-set.use-case.ts` |
+Les services ne se connectent pas à PostgreSQL et ne modifient aucune donnée
+métier. NestJS reste responsable de l'autorisation, des transactions,
+validations métier et de la persistance. Les modèles FastAPI sont internes et
+définis dans chaque service; `packages/contracts` décrit les contrats publics
+de l'API NestJS, pas un schéma OpenAPI partagé par les quatre services. La
+publication HTTP de `/openapi.json` est définie par service.
 
-**Entrée typique** :
-```json
-{
-  "rule": { "formula": { "type": "percent_of_base", "rate": "0.1925" } },
-  "inputs": { "base_amount": "32100000", "period": "2025-02" },
-  "rule_version": 3
-}
+## Catalogue
+
+| Service | Responsabilité | Routes métier | Port |
+| --- | --- | --- | ---: |
+| [`tax-engine`](./tax-engine/README.md) | Calcul déterministe et validation de cas de test sur formules structurées | `POST /v1/calculate`, `POST /v1/run-test-cases` | 8001 |
+| [`document-intelligence`](./document-intelligence/README.md) | Extraction OCR et propositions de relevés; scan/TSA historique | `POST /v1/extract-receipt`, `POST /v1/parse-statement`, `POST /v1/documents/scan`, `POST /v1/documents/timestamp`, `POST /v1/documents/timestamp/verify` | 8002 |
+| [`reconciliation`](./reconciliation/README.md) | Suggestions explicables de rapprochement et de doublons | `POST /v1/match`, `POST /v1/duplicates` | 8003 |
+| [`pdf-renderer`](./pdf-renderer/README.md) | Rendu de documents commerciaux/fiscaux et exports tabulaires PDF, XLSX, CSV | `POST /v1/render/invoice`, `POST /v1/render/receipt`, `POST /v1/render/declaration`, `POST /v1/export/table` | 8004 |
+
+`GET /health` est disponible sans HMAC sur chaque service. Les routes internes
+sont authentifiées avec le secret partagé `SERVICE_HMAC_SECRET` (au moins 32
+caractères); le service refuse de démarrer si le secret est absent ou trop
+court. Le détail de la signature, de l'anti-rejeu et des clés d'idempotence
+figure dans chaque README. Les limites de corps et de traitement sont propres
+à chaque contrat.
+
+## Contrats alignés sur la base
+
+- **Fiscalité** — `tax_rule_sets` porte `code` et `version`; `tax_rules`
+  référence le jeu et contient les objets JSON `applicability`, `formula` et
+  `due_date_rule`. Les cas dans `tax_rule_test_cases` ont des objets JSON
+  `inputs` et `expected`. `tax_calculations.result_amount` est un montant
+  numérique à deux décimales; `inputs` et `explanation` sont persistés par
+  NestJS. Le moteur ne décide jamais de `is_official` et ne publie aucune règle.
+- **Rapprochement** — `account_transactions.amount` est signé et non nul;
+  `accounting_entries.amount` est strictement positif et `kind` distingue
+  `income`/`expense`. Le rapprochement n'est éligible qu'avec le même montant
+  absolu, la même devise, une écriture validée et le sens correspondant au
+  signe du mouvement. Le service classe des suggestions et n'écrit ni
+  `accounting_entry_id` ni `match_status`.
+- **Imports** — le parseur propose des lignes normalisées et des empreintes.
+  NestJS conserve le fichier et écrit `import_batches`/`import_rows`, puis crée
+  les mouvements après validation humaine. Le service ne crée pas
+  `account_transactions` et ne choisit pas les catégories comptables.
+- **Rendu** — les champs de facture et de lignes suivent `invoices` et
+  `invoice_lines`; reçus et déclarations utilisent les montants et états déjà
+  enregistrés dans `payment_receipts`, `declaration_cases` et
+  `tax_calculations`. Le rendu formate les valeurs fournies sans recalculer les
+  taxes ou totaux et sans décider du statut officiel.
+
+## Sécurité et frontière
+
+- Aucun service n'ouvre de connexion PostgreSQL ni ne reçoit de SQL ou de
+  credentials DB. Les identifiants métier nécessaires aux suggestions et aux
+  rendus restent des données de requête.
+- HMAC authentifie chaque route métier; la sonde de santé est publique. Les
+  payloads et secrets ne doivent pas apparaître dans les journaux.
+- Les images Docker exécutent les processus sous un utilisateur non-root.
+- L'import de relevés et le rendu de documents sont bornés par taille et
+  complexité; les valeurs/formats non pris en charge sont rejetés, pas
+  complétés par supposition.
+- `document-intelligence` conserve les routes de scan et d'horodatage utilisées
+  par l'intégration NestJS existante. Cette exception de compatibilité utilise
+  Redis/ARQ, Supabase Storage, ClamAV et une TSA, sans accès PostgreSQL. Elle
+  est documentée dans son README; les nouveaux parseurs restent sans état.
+- La propagation de correlation ID n'est pas une fonction universelle des
+  quatre API. Elle est présente dans le callback du flux historique de scan de
+  `document-intelligence`.
+
+## État de l'intégration NestJS
+
+NestJS expose les URL des quatre services et leurs sondes de santé. Cette étape
+complète les services FastAPI et leurs contrats; elle ne prétend pas achever
+les clients métier NestJS. En particulier, les use cases de calcul fiscal et
+de rapprochement restent à intégrer, et le renderer n'a pas encore de client
+NestJS. Les routes historiques de scan/horodatage de `document-intelligence`
+restent compatibles avec les consommateurs existants. L'intégration métier
+sera traitée séparément, sans déplacer l'autorisation ni l'écriture DB vers
+FastAPI.
+
+## Développer et vérifier
+
+Depuis la racine du dépôt, `pnpm dev:services` lance les quatre services en
+parallèle. Le script charge d'abord `.env` à la racine; si
+`SERVICE_HMAC_SECRET` n'y est pas défini, il récupère uniquement cette variable
+depuis `apps/api/.env`. Il valide le secret avant le démarrage et affiche une
+erreur claire si le secret manque ou fait moins de 32 octets.
+
+### Déploiement Docker indépendant
+
+[`compose.yaml`](./compose.yaml) construit et exécute uniquement les quatre
+services FastAPI : aucune API NestJS, base de données ou autre service métier
+n'est requis au démarrage. Chaque conteneur utilise son propre Dockerfile,
+tourne sans privilèges root, redémarre automatiquement et expose une sonde
+`/health`. Les contextes Docker excluent les `.env`, environnements virtuels,
+tests et caches.
+
+Depuis la racine du dépôt, préparez un fichier d'environnement local ignoré par
+Git :
+
+```sh
+cp apps/services/.env.example apps/services/.env
+python3 - <<'PY'
+from pathlib import Path
+import secrets
+
+path = Path("apps/services/.env")
+lines = path.read_text().splitlines()
+for index, line in enumerate(lines):
+    if line.startswith("SERVICE_HMAC_SECRET="):
+        lines[index] = f"SERVICE_HMAC_SECRET={secrets.token_hex(32)}"
+        break
+else:
+    raise SystemExit("SERVICE_HMAC_SECRET entry is missing")
+path.write_text("\n".join(lines) + "\n")
+PY
+docker compose --env-file apps/services/.env -f apps/services/compose.yaml build
+docker compose --env-file apps/services/.env -f apps/services/compose.yaml up -d
+docker compose --env-file apps/services/.env -f apps/services/compose.yaml ps
 ```
 
-**Sortie typique** :
-```json
-{
-  "result_amount": "6179250",
-  "explanation": [
-    { "step": "base_amount", "value": "32100000" },
-    { "step": "apply_rate(0.1925)", "value": "6179250" }
-  ],
-  "rule_version": 3
-}
+Le secret généré doit être configuré avec la même valeur dans le client qui
+appellera les routes HMAC. `SERVICE_HMAC_SECRET` est obligatoire; Compose
+refuse de rendre la configuration si elle est absente. Ne commitez pas
+`apps/services/.env` et ne réutilisez pas une clé de démonstration en
+production. Les ports hôte sont liés à `127.0.0.1` par défaut. Pour un appel
+depuis une machine distante, définissez `SERVICES_BIND_ADDRESS` sur une
+interface privée et protégez ces ports par pare-feu ou proxy TLS; ne les
+publiez pas directement sur Internet.
+
+Vérification et arrêt :
+
+```sh
+docker compose --env-file apps/services/.env -f apps/services/compose.yaml logs -f
+docker compose --env-file apps/services/.env -f apps/services/compose.yaml down
 ```
 
----
+Pour un déploiement avec registre, définissez `SERVICE_IMAGE_NAMESPACE` sur
+le namespace du registre et `SERVICE_IMAGE_TAG` sur une version immuable,
+puis construisez et publiez depuis CI ou une machine de build :
 
-## 2. `document-intelligence` — Lecture de documents et d'imports
-
-| Aspect | Détail |
-|---|---|
-| **Rôle** | **Extraire** des données depuis des fichiers (PDF, images, CSV, XLSX) : OCR de justificatifs, parsing de relevés bancaires, propositions de lignes normalisées avec empreinte de dédoublonnage. |
-| **Ce qu'il fait** | • **OCR** de reçus/factures scannés (justificatifs)<br>• **Parse** de relevés CSV/XLSX/PDF (dépenses, recettes)<br>• Détecte le **format** (colonnes, devise, date)<br>• Propose des **lignes normalisées** (`date`, `montant`, `libellé`, `sens`)<br>• Calcule une **empreinte** pour le dédoublonnage<br>• Retourne les **propositions** à NestJS |
-| **Ce qu'il ne fait pas** | • Aucune écriture en base<br>• N'accepte pas de créer les `account_transactions` : c'est NestJS qui persiste dans `import_batches` + `import_rows` après validation utilisateur<br>• Aucune décision de mapping comptable (catégorie, tiers) |
-| **Pourquoi séparé** | • **Dépendances lourdes** : Tesseract, pdfplumber, openpyxl, pandas → pénalisant pour NestJS<br>• **Traitement asynchrone** : les OCR peuvent prendre plusieurs secondes<br>• **Scalabilité** : workers GPU potentiels indépendants<br>• **Isolation mémoire** : éviter qu'un PDF malformé ne crashe l'API |
-| **Routes** | `POST /v1/parse-statement`, `POST /v1/extract-receipt`, `GET /health` |
-| **Appelé par** | `apps/api/src/features/treasury/use-cases/import-statement.use-case.ts` et `features/documents/use-cases/upload-document.use-case.ts` |
-
-**Entrée typique** : fichier uploadé + `{ kind: 'bank_statement', currency: 'XAF' }`
-
-**Sortie typique** :
-```json
-{
-  "detected_format": "csv",
-  "columns": ["date", "libelle", "debit", "credit"],
-  "proposals": [
-    { "date": "2025-01-12", "label": "SARL PHARMACIE", "amount": "25000", "direction": "in", "fingerprint": "sha256:..." },
-    { "date": "2025-01-15", "label": "MTN MOMO", "amount": "15000", "direction": "out", "fingerprint": "sha256:..." }
-  ],
-  "warnings": ["Ambiguïté de date sur 2 lignes"]
-}
+```sh
+docker compose --env-file apps/services/.env -f apps/services/compose.yaml build
+docker compose --env-file apps/services/.env -f apps/services/compose.yaml push
 ```
 
----
+Sur l'hôte de déploiement, configurez le même tag et secret, puis exécutez
+`docker compose ... pull` et `docker compose ... up -d`. Pour un autre
+conteneur du même hôte Docker, le réseau `guc-services-network` est attachable
+et les services sont joignables par leur nom (`tax-engine:8001`, etc.) sans
+publier leurs ports sur une interface réseau. Pour un appel depuis une autre
+machine, utilisez une interface privée et un pare-feu, ou un proxy TLS.
 
-## 3. `reconciliation` — Rapprochement et détection de doublons
+Les limites OCR/import, ports hôte et adresse d'écoute sont configurables dans
+`apps/services/.env`. L'OCR et le parsing CSV/XLSX/PDF ne requièrent pas
+NestJS, Redis ou PostgreSQL. Les routes historiques de scan antivirus et
+d'horodatage RFC 3161 de `document-intelligence` ne sont pas incluses dans le
+chemin stateless par défaut : elles restent explicitement indisponibles tant
+que leurs intégrations optionnelles (Redis/ARQ, Supabase Storage, ClamAV,
+callback et TSA) ne sont pas configurées.
 
-| Aspect | Détail |
-|---|---|
-| **Rôle** | **Proposer** le rapprochement entre `account_transactions` (mouvements bancaires importés) et `accounting_entries` (écritures comptables), + **détecter les doublons** avec un score explicable. |
-| **Ce qu'il fait** | • Score de rapprochement par (montant, date ±tolérance, libellé, direction)<br>• Retourne une liste ordonnée de **paires candidates** avec score<br>• Détection de doublons dans `accounting_entries` (même montant + date + tiers)<br>• Explique le score (raisons de la similarité) |
-| **Ce qu'il ne fait pas** | • **Lecture seule** : aucune écriture DB, même pas une mise à jour de `match_status`<br>• Le client NestJS applique la décision (l'utilisateur valide le rapprochement)<br>• Aucun accès direct aux tables — reçoit les données en entrée via API |
-| **Pourquoi séparé** | • **Algorithme non trivial** : fuzzy matching, similarité de texte (Levenshtein), scoring → itérable sans toucher à NestJS<br>• **Testable** : on peut rejouer les matchs contre un corpus connu<br>• **Lecture seule** : garantit qu'il ne peut jamais corrompre la base |
-| **Routes** | `POST /v1/match`, `POST /v1/duplicates`, `GET /health` |
-| **Appelé par** | `apps/api/src/features/treasury/use-cases/match-transactions.use-case.ts` et `features/accounting/use-cases/detect-duplicates.use-case.ts` |
+Pour un TSA utilisant une autorité de certification personnalisée, placez
+uniquement le certificat CA public dans `apps/services/certs/`, gardez
+`TSA_CA_HOST_DIRECTORY=./certs` et configurez
+`TSA_CA_FILE=/run/secrets/tsa-ca/<nom-du-certificat>.pem`. Le dossier est monté
+en lecture seule dans `document-intelligence`.
 
-**Entrée typique** :
-```json
-{
-  "transactions": [ { "id": "t1", "amount": "25000", "date": "2025-01-12", "label": "PHARMACIE" } ],
-  "entries":      [ { "id": "e1", "amount": "25000", "date": "2025-01-12", "label": "SARL PHARMACIE" } ],
-  "tolerance": { "amount_percent": 1, "days": 2 }
-}
+Depuis le dossier du service:
+
+```sh
+uv sync --frozen
+uv run pytest -q
+uv run ruff check app tests src
+uv run ruff format --check app tests src
+uv run mypy app tests src
+docker build -t guc-<service> .
 ```
 
-**Sortie typique** :
-```json
-{
-  "matches": [
-    { "transaction_id": "t1", "entry_id": "e1", "score": 0.94,
-      "reasons": ["exact_amount", "same_day", "label_similar_0.87"] }
-  ],
-  "duplicates": [
-    { "entry_a": "e1", "entry_b": "e9", "score": 0.98,
-      "reasons": ["exact_amount", "same_day", "same_party"] }
-  ]
-}
-```
-
----
-
-## 4. `pdf-renderer` — Génération de documents PDF
-
-| Aspect | Détail |
-|---|---|
-| **Rôle** | Produire des **PDF prêts à intégrer** : factures, devis, avoirs, reçus, récapitulatifs de déclaration, **multilingues** (fr, en, es, pt, ar avec support RTL). |
-| **Ce qu'il fait** | • Rend un **template HTML/LaTeX** avec les données fournies<br>• Génère un **PDF binaire** (WeasyPrint ou Puppeteer)<br>• Supporte **5 langues** + RTL arabe<br>• Signe éventuellement (QR code, hash, mention)<br>• Retourne le fichier binaire ou un stream |
-| **Ce qu'il ne fait pas** | • Aucune écriture DB<br>• NestJS stocke le PDF dans Supabase Storage (bucket privé) et crée une ligne `documents`<br>• Aucun numéro de facture attribué ici — c'est déjà dans l'entrée |
-| **Pourquoi séparé** | • **Dépendances lourdes** : Chromium, polices (Noto Arabic, etc.), WeasyPrint<br>• **CPU/mémoire importante** : rendu parallèle maîtrisé<br>• **Versionnement** des templates sans toucher NestJS<br>• **Testable** : on peut vérifier le texte extrait du PDF rendu |
-| **Routes** | `POST /v1/render/invoice`, `POST /v1/render/receipt`, `GET /health` |
-| **Appelé par** | `apps/api/src/features/invoicing/use-cases/issue-invoice.use-case.ts`, `features/payments/use-cases/issue-receipt.use-case.ts`, `features/declarations/use-cases/prepare-declaration.use-case.ts` |
-
-**Entrée typique** :
-```json
-{
-  "locale": "fr",
-  "template": "invoice-v3",
-  "invoice": { "number": "FAC-2025-0042", "date": "2025-02-14", "total": "6179250",
-               "currency": "XAF", "party": { "name": "SARL PHARMACIE", "ni"u": "M0518..." },
-               "lines": [...] }
-}
-```
-
-**Sortie typique** : `Content-Type: application/pdf`, corps binaire + header `X-SHA256`.
-
----
-
-## 5. Règles communes aux 4 services
-
-| Règle | Pourquoi |
-|---|---|
-| **Stateless** | Aucune session persistée ; chaque requête est autonome |
-| **Pas d'accès DB direct** | NestJS reste l'unique écrivain ; évite les courses et les incohérences de transaction |
-| **HMAC signé entre services** | Le header `X-Signature` est vérifié à chaque appel (clé `SERVICE_HMAC_SECRET`) |
-| **Correlation-ID propagé** | Traçabilité bout-en-bout dans `integration_exchanges` (via NestJS) |
-| **Contrat OpenAPI partagé** | Alignés sur `packages/contracts` |
-| **Logs sans PII ni secret** | Conformité RGPD + audit |
-| **Refus de démarrer** si `SERVICE_HMAC_SECRET` absent | Sécurité par défaut |
-| **Docker non-root** | Défense en profondeur |
-
----
-
-## 6. Ce qu'il ne faut **pas** mettre dans FastAPI
-
-| Cas | Où le mettre |
-|---|---|
-| Lecture/écriture métier (CRUD) | **NestJS** |
-| Autorisation, RBAC | **NestJS** (guards) |
-| Transactions multi-tables | **NestJS** (une transaction PostgreSQL) |
-| Webhooks entrants | **NestJS** (contrôleurs dédiés) |
-| Calculs triviaux (< 50 ms) | **NestJS** (pas d'appel réseau) |
-| Intégration prestataire directe | **NestJS** (`integration-adapter.ts`) |
-| Appels DGI, MTN, Orange | **NestJS** (adaptateurs existants) |
-
-Ajouter un service FastAPI doit être justifié par un ADR (`docs/architecture/adr-000X-<nom-service>.md`).
-
----
-
-## 7. Résumé exécutif
-
-| Service | Verbe | Justification |
-|---|---|---|
-| `tax-engine` | **calculer** | Pure function, formule versionnée, testable contre `tax_rule_test_cases` |
-| `document-intelligence` | **extraire** | OCR + parsing lourd (Tesseract, pdfplumber), asynchrone |
-| `reconciliation` | **proposer** | Fuzzy matching + scoring, lecture seule, itérable |
-| `pdf-renderer` | **rendre** | Chromium/WeasyPrint, polices multilingues, templates versionnés |
-
-Tous les autres besoins métier (comptabilité, factures, déclarations, paiements, organisations) restent **dans NestJS**.
+Le service déclare aussi sa version de contrat, ses variables d'environnement,
+ses limites et ses dépendances système dans son propre README.

@@ -126,7 +126,7 @@ export const UssdWebhookInputSchema = z
     operatorSessionId: z.string().trim().min(1).max(120),
     msisdn: z.string().regex(MSISDN_REGEX),
     input: z.string().max(160).optional().default(''),
-    timestamp: z.string().datetime().optional(),
+    timestamp: z.iso.datetime().optional(),
   })
   .strict();
 

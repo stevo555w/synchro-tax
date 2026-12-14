@@ -1,31 +1,71 @@
 /**
- * Rôle : Tests de contrat du contrôleur `account_transactions`. Vérifie : accès autorisé, refus sans permission (403), isolation entre organisations (404 pour autre org), traduction des codes PostgreSQL (23505→409, 23503→422). Mocks des guards via TestingModule.overrideGuard.
+ * Tests du contrat HTTP de `account-transactions`.
  *
- * Dépend de :
- *   - apps/api/src/features/treasury/account-transactions/account-transactions.controller.ts
- *
- * Ressources DB touchées : account_transactions
- *
- * À implémenter :
- *   - describe('AccountTransactionsController', () => ...)
- *   - it('refuse sans session (401)')
- *   - it('refuse sans permission (403)')
- *   - it('liste les lignes de l\'organisation courante')
- *   - it('ne renvoie pas les lignes d\'une autre organisation (404)')
- *   - it('traduit 23505 (unique) en 409')
- *   - it('traduit 23503 (fk) en 422')
- *   - it('accepte une clé Idempotency-Key et dédoublonne')
- *
- * À respecter :
- *   - TestingModule avec overrideGuard(SessionGuard) et overrideGuard(PermissionsGuard).
- *   - Base de test seedée via withTenant + fixtures partagées.
- *   - Ne jamais dépendre d'un vrai réseau (mock fetch si intégration).
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Vérifie le préfixe de route, la délégation des filtres validés, l'enveloppe
+ * de réponse DTO et le refus d'une requête sans organisation active. Les
+ * services applicatifs et le moteur externe sont simulés.
  */
-import { describe, it } from 'vitest';
+import { ForbiddenException } from '@nestjs/common';
+import { PATH_METADATA } from '@nestjs/common/constants';
+import { describe, expect, it, vi } from 'vitest';
 
-/** Tests account-transactions.controller.spec. */
-describe('account-transactions.controller.spec', () => {
-  it.todo('à implémenter selon le rôle ci-dessus');
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
+import type { AccountTransactionsService } from './account-transactions.service';
+import type { MatchTransactionsUseCase } from '../use-cases/match-transactions.use-case';
+import { AccountTransactionsController } from './account-transactions.controller';
+
+/**
+ * Contexte de requête simulant une session autorisée dans une organisation.
+ */
+const ctx: RequestContext = {
+  userId: 'user-id',
+  organizationIds: ['organization-id'],
+  organizationId: 'organization-id',
+  permissions: new Set(['accounting.read']),
+  user: null,
+  sessionId: 'session-id',
+  membershipId: 'membership-id',
+  correlationId: 'correlation-id',
+  rateLimitPolicy: null,
+};
+
+describe('AccountTransactionsController', () => {
+  it('expose les mouvements sous le préfixe du module, sans organisation dans le chemin', () => {
+    expect(
+      Reflect.getMetadata(PATH_METADATA, AccountTransactionsController),
+    ).toBe('treasury/account-transactions');
+  });
+
+  it('retourne une page de mouvements et transmet les filtres validés', async () => {
+    const page = { items: [{ id: 'transaction-id' }], nextCursor: 'next' };
+    const service = { list: vi.fn().mockResolvedValue(page) };
+    const match = {};
+    const controller = new AccountTransactionsController(
+      service as unknown as AccountTransactionsService,
+      match as unknown as MatchTransactionsUseCase,
+    );
+    const query = { limit: 25, matchStatus: 'unmatched' as const };
+
+    await expect(controller.list(ctx, query)).resolves.toEqual(page);
+    expect(service.list).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: 'organization-id' }),
+      query,
+    );
+  });
+
+  it('refuse la requête si le contexte ne contient pas d’organisation active', async () => {
+    const service = { list: vi.fn() };
+    const controller = new AccountTransactionsController(
+      service as unknown as AccountTransactionsService,
+      {} as MatchTransactionsUseCase,
+    );
+
+    await expect(
+      controller.list(
+        { ...ctx, organizationId: null, membershipId: null },
+        { limit: 25 },
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.list).not.toHaveBeenCalled();
+  });
 });

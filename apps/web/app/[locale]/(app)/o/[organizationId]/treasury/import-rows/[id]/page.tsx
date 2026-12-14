@@ -1,35 +1,49 @@
-/**
- * Rôle : Page détail de `import_rows`. Affiche la ligne, son historique (audit_timeline) et les actions autorisées selon les permissions.
- *
- * Dépend de :
- *   - apps/web/features/treasury/import-rows/api.ts
- *   - apps/web/components/common/audit-timeline.tsx
- *
- * Ressources DB touchées : import_rows
- *
- * À implémenter :
- *   - export default async function ImportRowsDetailPage({ params })
- *
- * À respecter :
- *   - Vérifier côté serveur que l'utilisateur a bien accès à cette ressource.
- *   - Afficher Not Found si la ressource n'existe pas OU n'est pas accessible (ne jamais révéler l'existence).
- *
- * Migrations d'origine : 0017_treasury_ledger
- */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
-export default async function DetailPage({
+import type { ImportRow } from '@/features/treasury/import-rows/api';
+import { TreasuryRecordDetails } from '@/features/treasury/read-views';
+import { isNotFound } from '@/lib/api/errors';
+import { serverHttp } from '@/lib/api/server';
+import { requireSession } from '@/lib/auth/session';
+import type { Locale } from '@/i18n/routing';
+import { notFound } from 'next/navigation';
+
+export default async function ImportRowDetailPage({
   params,
 }: {
-  params: Promise<{ locale: string; organizationId?: string; id: string }>;
+  params: Promise<{ locale: string; organizationId: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { locale, organizationId, id } = await params;
+  const session = await requireSession(locale);
+  if (session.currentOrganizationId !== organizationId || !/^[1-9]\d*$/.test(id)) notFound();
+  let row: ImportRow;
+  try {
+    row = await serverHttp.get<ImportRow>(
+      `/v1/organizations/${organizationId}/treasury/import-rows/${id}`,
+      { locale: locale as Locale },
+    );
+  } catch (error) {
+    if (isNotFound(error)) notFound();
+    throw error;
+  }
+
   return (
-    <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
-    </main>
+    <TreasuryRecordDetails
+      title={`Ligne ${row.row_number}`}
+      description={`Lot ${row.batch_id} · ${row.status}`}
+      backHref={`/o/${organizationId}/treasury/import-rows`}
+      notice="Cette ligne reflète les données enregistrées. Le cas d’usage d’import et d’application du lot n’est pas disponible côté backend."
+      fields={[
+        {
+          label: 'Lot d’import',
+          value: row.batch_id,
+          href: `/o/${organizationId}/treasury/import-batches/${row.batch_id}`,
+        },
+        { label: 'Code d’erreur', value: row.error_code ?? '—' },
+        { label: 'Détail de l’erreur', value: row.error_detail ?? '—' },
+        { label: 'Type de ressource créée', value: row.target_type ?? '—' },
+        { label: 'Identifiant de la ressource créée', value: row.target_id ?? '—' },
+        { label: 'Empreinte de dédoublonnage', value: row.fingerprint ?? '—' },
+        { label: 'Données reçues', value: JSON.stringify(row.raw) },
+      ]}
+    />
   );
 }

@@ -10,13 +10,6 @@
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
 
--- Énumération api availability : public_documented, access_on_request, vendor_advertised,
--- reported_unconfirmed, portal_only, unknown.
-CREATE TYPE api_availability AS ENUM ('public_documented','access_on_request','vendor_advertised','reported_unconfirmed','portal_only','unknown');
--- Énumération integration mode : live, sandbox, assisted, disabled.
-CREATE TYPE integration_mode AS ENUM ('live','sandbox','assisted','disabled');
--- Énumération circuit state : closed, open, half_open.
-CREATE TYPE circuit_state AS ENUM ('closed','open','half_open');
 
 -- Catalogue des capacités d'intégration que GUC sait demander à un système externe (transmettre
 -- une déclaration, encaisser, envoyer un SMS...).
@@ -26,31 +19,6 @@ CREATE TABLE integration_capability_types (
   description text NOT NULL
 );
 
--- Annuaire des systèmes externes connus, avec le niveau de preuve de l'existence de leur API
--- (documentée, sur demande, portail seul, inconnue) et les sources consultées.
-CREATE TABLE integration_providers (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  code text NOT NULL UNIQUE CHECK (code ~ '^[a-z0-9_]+$'),
-  name text NOT NULL,
-  kind integration_kind NOT NULL,
-  country_codes char(2)[] NOT NULL DEFAULT '{}',
-  api_availability api_availability NOT NULL DEFAULT 'unknown',
-  docs_url text CHECK (docs_url IS NULL OR docs_url ~ '^https://'),
-  portal_url text CHECK (portal_url IS NULL OR portal_url ~ '^https://'),
-  evidence_note text NOT NULL CHECK (char_length(btrim(evidence_note)) > 0),
-  evidence_urls text[] NOT NULL DEFAULT '{}',
-  verified_on date NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT integration_providers_evidence CHECK (api_availability = 'unknown' OR cardinality(evidence_urls) > 0)
-);
-CREATE INDEX integration_providers_kind_idx ON integration_providers (kind);
-
-ALTER TABLE integration_connections
-  ADD COLUMN provider_id uuid REFERENCES integration_providers (id),
-  ADD COLUMN country_code char(2) REFERENCES countries (code),
-  ADD COLUMN secret_rotated_at timestamptz,
-  ADD COLUMN secret_expires_at timestamptz;
-CREATE INDEX integration_connections_provider_idx ON integration_connections (provider_id) WHERE provider_id IS NOT NULL;
 
 -- Capacités activées sur une connexion d'intégration, avec mode (réel, test, assisté, désactivé),
 -- délais, reprises et seuil du disjoncteur.
@@ -143,27 +111,118 @@ CREATE TABLE integration_health (
 
 -- Retourne dans l'ordre les routes utilisables pour une capacité et une organisation : réelles
 -- saines puis repli.
-CREATE FUNCTION resolve_integration_route(p_organization uuid, p_capability text, p_allow_sandbox boolean DEFAULT false)
-RETURNS TABLE (step integer, route_id uuid, capability_id uuid, connection_id uuid, mode integration_mode, fallback_kind text)
+-- ═══════════════════════════════════════════════════════════════════════════
+-- resolve_integration_route — V3 (fix CROSS JOIN + ordre colonnes)
+-- ═══════════════════════════════════════════════════════════════════════════
+SET search_path = public, extensions;
+
+DROP FUNCTION IF EXISTS public.resolve_integration_route(uuid, text, boolean);
+DROP FUNCTION IF EXISTS public.resolve_integration_route(uuid, text, boolean, uuid[]);
+
+CREATE FUNCTION public.resolve_integration_route(
+  p_organization uuid,
+  p_capability text,
+  p_allow_sandbox boolean DEFAULT false,
+  p_provider_ids uuid[] DEFAULT NULL
+)
+RETURNS TABLE (
+  step                      integer,
+  route_id                  uuid,
+  capability_id             uuid,
+  connection_id             uuid,
+  mode                      integration_mode,
+  fallback_kind             text,
+  is_probe                  boolean,
+  health_state              circuit_state,
+  route_priority            smallint,
+  provider_id               uuid,
+  provider_code             text,
+  connection_code           text,
+  environment               integration_environment,
+  base_url                  text,
+  secret_reference          text,
+  access_confirmed          boolean,
+  timeout_ms                integer,
+  max_retries               smallint,
+  breaker_threshold         smallint,
+  breaker_cooldown_seconds  integer,
+  capability_code           text
+)
 LANGUAGE sql STABLE AS $$
-  WITH org AS (
-    SELECT country_code FROM organizations WHERE id = p_organization
-  ), cand AS (
-    SELECT r.id AS route_id, r.priority, r.capability_id, r.fallback_kind,
-      CASE WHEN r.organization_id IS NOT NULL THEN 0 WHEN r.country_code IS NOT NULL THEN 1 ELSE 2 END AS scope_rank
-    FROM integration_routes r, org
-    WHERE r.capability_code = p_capability AND r.is_enabled
-      AND (r.organization_id = p_organization OR (r.organization_id IS NULL AND (r.country_code IS NULL OR r.country_code = org.country_code)))
+  WITH cand AS (
+    SELECT
+      r.id AS route_id,
+      r.priority,
+      r.capability_id,
+      r.fallback_kind,
+      CASE
+        WHEN r.organization_id IS NOT NULL THEN 0
+        WHEN r.country_code IS NOT NULL THEN 1
+        ELSE 2
+      END AS scope_rank
+    FROM integration_routes r
+    WHERE r.capability_code = p_capability
+      AND r.is_enabled
+      AND (
+        r.organization_id = p_organization
+        OR (
+          r.organization_id IS NULL
+          AND (
+            r.country_code IS NULL
+            OR r.country_code = (
+              SELECT country_code
+                FROM organizations
+               WHERE id = p_organization
+               LIMIT 1
+            )
+          )
+        )
+      )
   )
-  SELECT (row_number() OVER (ORDER BY c.scope_rank, c.priority))::integer, c.route_id, c.capability_id, cap.connection_id, cap.mode, c.fallback_kind
+  SELECT
+    (row_number() OVER (ORDER BY c.scope_rank, c.priority))::integer,  -- 1
+    c.route_id,                                                          -- 2
+    c.capability_id,                                                     -- 3
+    cap.connection_id,                                                   -- 4
+    cap.mode,                                                            -- 5
+    c.fallback_kind,                                                     -- 6
+    COALESCE(h.state IN ('open', 'half_open'), false),                   -- 7
+    h.state,                                                             -- 8
+    c.priority,                                                          -- 9
+    ip.id,                                                               -- 10
+    ip.code,                                                             -- 11
+    ic.code,                                                             -- 12
+    ic.environment,                                                      -- 13
+    ic.base_url,                                                         -- 14
+    ic.secret_reference,                                                 -- 15
+    ic.access_confirmed,                                                 -- 16
+    cap.timeout_ms,                                                      -- 17
+    cap.max_retries,                                                     -- 18
+    cap.breaker_threshold,                                               -- 19
+    cap.breaker_cooldown_seconds,                                        -- 20
+    cap.capability_code                                                  -- 21
   FROM cand c
   LEFT JOIN integration_capabilities cap ON cap.id = c.capability_id
+  LEFT JOIN integration_connections ic ON ic.id = cap.connection_id
+  LEFT JOIN integration_providers ip ON ip.id = ic.provider_id
   LEFT JOIN integration_health h ON h.capability_id = c.capability_id
-  WHERE c.capability_id IS NULL
-    OR (cap.is_enabled AND cap.mode <> 'disabled' AND (p_allow_sandbox OR cap.mode <> 'sandbox')
-        AND (h.state IS NULL OR h.state = 'closed' OR h.next_probe_at <= now()))
+  WHERE
+    c.capability_id IS NULL
+    OR (
+      cap.is_enabled
+      AND cap.mode <> 'disabled'
+      AND (p_allow_sandbox OR cap.mode <> 'sandbox')
+      AND (h.state IS NULL OR h.state = 'closed' OR h.next_probe_at <= now())
+      AND (p_provider_ids IS NULL OR ip.id = ANY(p_provider_ids))
+    )
   ORDER BY c.scope_rank, c.priority;
 $$;
+
+COMMENT ON FUNCTION public.resolve_integration_route(uuid, text, boolean, uuid[]) IS
+  'Retourne dans l''ordre les routes utilisables pour une capacité et une organisation. '
+  'p_provider_ids : filtre user mode par providers souscrits (NULL = toutes, system mode). '
+  'Filtre : capacité activée, mode non disabled, sandbox (sauf p_allow_sandbox), breakers ouverts. '
+  'Retourne les détails complets pour exécution immédiate (provider, connection, timeouts).';
 
 -- Enregistre un succès ou un échec et fait évoluer le disjoncteur.
 CREATE FUNCTION record_integration_result(p_capability uuid, p_success boolean, p_error_code text DEFAULT NULL) RETURNS circuit_state LANGUAGE plpgsql AS $$
@@ -221,8 +280,30 @@ $$;
 -- traitement change.
 CREATE TRIGGER integration_inbound_events_guard BEFORE UPDATE OR DELETE ON integration_inbound_events FOR EACH ROW EXECUTE FUNCTION integration_inbound_guard();
 
-ALTER TABLE integration_exchanges
-  ADD COLUMN capability_code text REFERENCES integration_capability_types (code),
-  ADD COLUMN route_step smallint CHECK (route_step IS NULL OR route_step >= 1),
-  ADD COLUMN attempt_no smallint NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
-  ADD COLUMN fallback_reason text;
+
+-- Journal des échanges avec les systèmes externes, sans secrets ni contenu complet. Append-only.
+CREATE TABLE integration_exchanges (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  connection_id uuid NOT NULL REFERENCES integration_connections (id),
+  direction exchange_direction NOT NULL,
+  operation text NOT NULL,
+  correlation_id uuid,
+  related_object_type text,
+  related_object_id uuid,
+  capability_code text REFERENCES integration_capability_types (code),
+  COLUMN route_step smallint CHECK (route_step IS NULL OR route_step >= 1),
+  COLUMN attempt_no smallint NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
+  COLUMN fallback_reason text;
+  request_meta jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(request_meta) = 'object'),
+  response_meta jsonb NOT NULL DEFAULT '{}'::jsonb CHECK (jsonb_typeof(response_meta) = 'object'),
+  http_status integer CHECK (http_status IS NULL OR http_status BETWEEN 100 AND 599),
+  error_code text,
+  
+  duration_ms integer CHECK (duration_ms IS NULL OR duration_ms >= 0),
+  occurred_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX integration_exchanges_connection_idx ON integration_exchanges (connection_id, occurred_at DESC);
+CREATE INDEX integration_exchanges_object_idx ON integration_exchanges (related_object_type, related_object_id) WHERE related_object_id IS NOT NULL;
+-- BEFORE delete or update : Refuse toute modification ou suppression : sert aux tables en ajout
+-- seul.
+CREATE TRIGGER integration_exchanges_append_only BEFORE UPDATE OR DELETE ON integration_exchanges FOR EACH ROW EXECUTE FUNCTION reject_mutation();

@@ -1,90 +1,224 @@
 /**
- * Rôle : Dépôt SQL de la table `document_timestamps` (feature documents). Seul point d'accès à la table depuis l'API. Toutes les requêtes passent par TenantContextRunner pour que la RLS isole les données entre organisations. Colonnes protégées en écriture : id, organization_id, created_at, created_by, row_version. Retourne des rows typés (jamais de SELECT * non filtré).
+ * Rôle : dépôt tenant-scopé des preuves `document_timestamps`. Les jetons
+ * signés sont enregistrés en `bytea` et ne sont jamais modifiés/supprimés.
+ *
+ * Contraintes SQL :
+ *   - FK composite `(document_id, organization_id)`;
+ *   - unicité `(document_id, authority, stamped_at)`;
+ *   - `document_timestamps_guard` refuse DELETE et toute mutation sauf la
+ *     première écriture de `verified_at`;
+ *   - vérification conditionnelle `verified_at IS NULL` protège le trigger.
  *
  * Dépend de :
- *   - apps/api/src/database/sql-repository.ts
- *   - apps/api/src/database/tenant-context.ts
+ *   - `SqlRepository`, `TenantContextRunner`;
+ *   - helpers keyset de `common/pagination/cursor`.
  *
- * Ressources DB touchées : document_timestamps
+ * Ressources DB touchées : `document_timestamps`.
+ * Migration d'origine : `0016_declarations_advanced`.
  *
- * À implémenter :
- *   - findById(ctx: TenantContext, id: string): Promise<DocumentTimestampsRow | null>
- *   - list(ctx: TenantContext, limit = 50, cursor?: string): Promise<{rows: DocumentTimestampsRow[], nextCursor: string | null}>
- *   - create(ctx: TenantContext, dto: CreateDocumentTimestampsDto): Promise<DocumentTimestampsRow>
- *   - update(ctx: TenantContext, id: string, dto: UpdateDocumentTimestampsDto, rowVersion: number): Promise<DocumentTimestampsRow>
- *   - delete(ctx: TenantContext, id: string): Promise<void>
- *
- * À respecter :
- *   - SELECT/INSERT/UPDATE/DELETE toujours paramétrés ($1, $2) — jamais d'interpolation.
- *   - Verrou optimiste : UPDATE ... WHERE id = $1 AND row_version = $2, échec → 409.
- *   - RLS appliquée par la base — set_config('app.organization_ids') fait par TenantContextRunner.
- *   - Pagination par curseur (clé composite created_at DESC, id) — pas OFFSET.
- *   - Mappe les codes SQLSTATE via pgErrorToHttp() — jamais de message PG brut remonté.
- *
- * Migrations d'origine : 0016_declarations_advanced
+ * @module features/documents/document-timestamps/document-timestamps.repository
  */
+
 import { Injectable } from '@nestjs/common';
-
+import {
+  buildCursorClause,
+  encodeCursor,
+} from '../../../common/pagination/cursor';
 import { SqlRepository } from '../../../database/sql-repository';
-import { TenantContextRunner } from '../../../database/tenant-context';
 import type { TenantContext } from '../../../database/tenant-context';
+import { TenantContextRunner } from '../../../database/tenant-context';
+import type { ListDocumentTimestampsQuery } from './document-timestamps.dto';
 
-/** Row typé de la table document_timestamps. */
+/** Projection typée de la table immuable. */
 export interface DocumentTimestampsRow {
   id: string;
   organization_id: string;
-  created_at: string;
-  updated_at: string;
-  row_version: number;
-  // TODO: colonnes métier
+  document_id: string;
+  authority: string;
+  hash_algorithm: 'sha256';
+  token: Buffer;
+  stamped_at: Date;
+  verified_at: Date | null;
+  created_at: Date;
 }
 
+/** Page keyset des preuves d'un document. */
+export interface DocumentTimestampsPage {
+  items: DocumentTimestampsRow[];
+  nextCursor: string | null;
+}
+
+/** Colonnes explicitement projetées depuis la table. */
+const TIMESTAMP_COLUMNS = `
+  id, organization_id, document_id, authority, hash_algorithm, token,
+  stamped_at, verified_at, created_at
+`;
+
 /**
- * Dépôt SQL de la table `document_timestamps`.
- * Les requêtes utilisent les helpers de SqlRepository et son runner RLS.
+ * Dépôt SQL des preuves TSA immuables.
  */
 @Injectable()
 export class DocumentTimestampsRepository extends SqlRepository {
   /**
-   * Injecte le runner transactionnel partagé par le module base de données.
+   * Injecte le runner PostgreSQL RLS.
    *
-   * @param runner Exécuteur utilisant le pool PostgreSQL Nest partagé
+   * @param runner Runner de requêtes tenant-scopées.
    */
   constructor(runner: TenantContextRunner) {
     super(runner);
   }
 
   /**
-   * Cherche une ligne par identifiant.
+   * Recherche une preuve sous son document.
    *
-   * @param ctx Contexte tenant (RLS)
-   * @param id UUID de la ligne
-   * @returns La ligne trouvée, ou null
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID du document parent.
+   * @param timestampId UUID de la preuve.
+   * @returns Preuve ou `null`.
    */
   async findById(
     ctx: TenantContext,
-    id: string,
+    documentId: string,
+    timestampId: string,
   ): Promise<DocumentTimestampsRow | null> {
     return this.queryOne<DocumentTimestampsRow>(
       ctx,
-      'SELECT * FROM document_timestamps WHERE id = $1',
-      [id],
+      `SELECT ${TIMESTAMP_COLUMNS}
+         FROM document_timestamps
+        WHERE document_id = $1 AND id = $2`,
+      [documentId, timestampId],
     );
   }
 
   /**
-   * Liste paginée.
+   * Recherche une preuve par clé naturelle pour absorber une répétition
+   * concurrente de demande TSA.
    *
-   * @param ctx Contexte tenant
-   * @param limit Nombre max (défaut 50, max 200)
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID du document.
+   * @param authority Autorité issue du jeton TSA.
+   * @param stampedAt Date signée issue du jeton.
+   * @returns Preuve existante ou `null`.
    */
-  async list(ctx: TenantContext, limit = 50): Promise<DocumentTimestampsRow[]> {
-    return this.query<DocumentTimestampsRow>(
+  async findByIdentity(
+    ctx: TenantContext,
+    documentId: string,
+    authority: string,
+    stampedAt: Date,
+  ): Promise<DocumentTimestampsRow | null> {
+    return this.queryOne<DocumentTimestampsRow>(
       ctx,
-      'SELECT * FROM document_timestamps ORDER BY created_at DESC, id DESC LIMIT $1',
-      [Math.min(Math.max(limit, 1), 200)],
+      `SELECT ${TIMESTAMP_COLUMNS}
+         FROM document_timestamps
+        WHERE document_id = $1
+          AND authority = $2
+          AND stamped_at = $3
+        LIMIT 1`,
+      [documentId, authority, stampedAt],
     );
   }
 
-  // TODO: create/update/delete selon caps de la feature
+  /**
+   * Liste les preuves d'un document par pagination keyset décroissante.
+   *
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID du document.
+   * @param query Limite et curseur validés.
+   * @returns Page et curseur suivant facultatif.
+   */
+  async listByDocument(
+    ctx: TenantContext,
+    documentId: string,
+    query: ListDocumentTimestampsQuery,
+  ): Promise<DocumentTimestampsPage> {
+    const values: unknown[] = [documentId];
+    const cursorClause = buildCursorClause(query.cursor, 2);
+    const filters = ['document_id = $1'];
+    if (cursorClause) {
+      filters.push(cursorClause.where);
+      values.push(...cursorClause.params);
+    }
+    values.push(query.limit + 1);
+    const rows = await this.query<DocumentTimestampsRow>(
+      ctx,
+      `SELECT ${TIMESTAMP_COLUMNS}
+         FROM document_timestamps
+        WHERE ${filters.join(' AND ')}
+        ORDER BY created_at DESC, id DESC
+        LIMIT $${values.length}`,
+      values,
+    );
+    const hasMore = rows.length > query.limit;
+    const items = hasMore ? rows.slice(0, query.limit) : rows;
+    const last = items.at(-1);
+    return {
+      items,
+      nextCursor:
+        hasMore && last
+          ? encodeCursor({ createdAt: last.created_at, id: last.id })
+          : null,
+    };
+  }
+
+  /**
+   * Insère une preuve TSA sans exposer de mise à jour générique.
+   *
+   * @param ctx Contexte utilisateur/RLS.
+   * @param organizationId Tenant courant.
+   * @param documentId UUID du document.
+   * @param authority Nom contrôlé de l'autorité TSA.
+   * @param token Jeton décodé, longueur validée par le use case.
+   * @param stampedAt Date contenue dans le résultat TSA.
+   * @returns Preuve insérée.
+   * @throws Error si l'INSERT ne retourne aucune ligne.
+   */
+  async create(
+    ctx: TenantContext,
+    organizationId: string,
+    documentId: string,
+    authority: string,
+    token: Buffer,
+    stampedAt: Date,
+  ): Promise<DocumentTimestampsRow> {
+    const row = await this.queryOne<DocumentTimestampsRow>(
+      ctx,
+      `INSERT INTO document_timestamps (
+         organization_id, document_id, authority, hash_algorithm, token,
+         stamped_at
+       ) VALUES ($1, $2, $3, 'sha256', $4, $5)
+       RETURNING ${TIMESTAMP_COLUMNS}`,
+      [organizationId, documentId, authority, token, stampedAt],
+    );
+    if (!row) {
+      throw new Error('Insertion de preuve TSA sans ligne retournée.');
+    }
+    return row;
+  }
+
+  /**
+   * Enregistre la première vérification cryptographique, une seule fois.
+   *
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID parent.
+   * @param timestampId UUID de la preuve.
+   * @param verifiedAt Date de vérification validée.
+   * @returns Ligne mise à jour, ou `null` si déjà vérifiée/absente.
+   */
+  async markVerified(
+    ctx: TenantContext,
+    documentId: string,
+    timestampId: string,
+    verifiedAt: Date,
+  ): Promise<DocumentTimestampsRow | null> {
+    return this.queryOne<DocumentTimestampsRow>(
+      ctx,
+      `UPDATE document_timestamps
+          SET verified_at = $1
+        WHERE document_id = $2
+          AND id = $3
+          AND verified_at IS NULL
+       RETURNING ${TIMESTAMP_COLUMNS}`,
+      [verifiedAt, documentId, timestampId],
+    );
+  }
 }

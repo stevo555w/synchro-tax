@@ -81,7 +81,7 @@ export class PaymentReceiptsRepository extends SqlRepository {
   async list(ctx: TenantContext, limit = 50): Promise<PaymentReceiptsRow[]> {
     return this.query<PaymentReceiptsRow>(
       ctx,
-      'SELECT * FROM payment_receipts ORDER BY created_at DESC, id DESC LIMIT $1',
+      'SELECT * FROM payment_receipts ORDER BY issued_at DESC, id DESC LIMIT $1',
       [Math.min(Math.max(limit, 1), 200)],
     );
   }

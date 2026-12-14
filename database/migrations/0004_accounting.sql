@@ -48,6 +48,7 @@ CREATE TABLE business_parties (
   email text CHECK (email IS NULL OR email = lower(email)),
   city text,
   address text,
+  logo_url text CHECK (logo_url IS NULL OR logo_url ~ '^https://'),
   niu text CHECK (niu IS NULL OR (niu = upper(niu) AND niu ~ '^[A-Z0-9]{5,30}$')),
   notes text,
   created_at timestamptz NOT NULL DEFAULT now(),
@@ -61,6 +62,10 @@ CREATE INDEX business_parties_name_trgm_idx ON business_parties USING gin (name 
 -- BEFORE update : Met à jour updated_at à chaque modification.
 CREATE TRIGGER business_parties_set_updated_at BEFORE UPDATE ON business_parties FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+COMMENT ON COLUMN business_parties.logo_url IS
+  'URL HTTPS du logo du tiers (entreprise cliente/fournisseur). Affiché dans le portail client et les documents commerciaux.';
+
+  
 -- Métadonnées des pièces justificatives. Le fichier est hors base, référencé par storage_key
 -- opaque. Suppression logique uniquement.
 CREATE TABLE documents (

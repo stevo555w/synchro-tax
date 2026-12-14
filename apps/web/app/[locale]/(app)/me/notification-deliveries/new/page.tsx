@@ -1,19 +1,20 @@
-/**
- * Rôle : Page de création de `notification_deliveries`.
- *
- * Ressources DB touchées : notification_deliveries
- *
- * À respecter :
- *   - Le serveur reste l'autorité finale.
- *
- * Migrations d'origine : 0009_platform
- */
-/** Page création — squelette à compléter avec le formulaire réel. */
-export default function NewPage() {
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+
+export default function NewNotificationDeliveryPage() {
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">Nouveau — new</h1>
-      <p className="text-muted-foreground text-sm">Formulaire à implémenter.</p>
-    </main>
+    <PageContainer as="main" size="default">
+      <PageHeader
+        eyebrow="Compte · Notifications"
+        title="Création indisponible"
+        description="Les livraisons sont générées par les événements du système. L’API n’expose pas de route permettant à un utilisateur de créer ou de relancer un envoi."
+      />
+      <p
+        role="status"
+        className="text-muted-foreground mt-5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm"
+      >
+        Aucun envoi ne sera simulé depuis cette page.
+      </p>
+    </PageContainer>
   );
 }

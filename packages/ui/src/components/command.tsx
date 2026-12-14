@@ -60,11 +60,16 @@ function CommandDialog({
 
 function CommandInput({
   className,
+  wrapperClassName,
+  inputGroupClassName,
   ...props
-}: React.ComponentProps<typeof CommandPrimitive.Input>) {
+}: React.ComponentProps<typeof CommandPrimitive.Input> & {
+  wrapperClassName?: string;
+  inputGroupClassName?: string;
+}) {
   return (
-    <div data-slot="command-input-wrapper" className="p-1 pb-0">
-      <InputGroup className="h-8! bg-input/20 dark:bg-input/30">
+    <div data-slot="command-input-wrapper" className={cn('p-1 pb-0', wrapperClassName)}>
+      <InputGroup className={cn('bg-input/20 dark:bg-input/30 h-7', inputGroupClassName)}>
         <CommandPrimitive.Input
           data-slot="command-input"
           className={cn(
@@ -143,6 +148,7 @@ function CommandSeparator({
 function CommandItem({
   className,
   children,
+  asChild,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Item>) {
   return (
@@ -152,14 +158,21 @@ function CommandItem({
         "group/command-item outline-hidden in-data-[slot=dialog-content]:rounded-md data-selected:bg-muted data-selected:text-foreground data-selected:*:[svg]:text-foreground relative flex min-h-7 cursor-default select-none items-center gap-2 rounded-md px-2.5 py-1.5 text-xs/relaxed data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50 [&_svg:not([class*='size-'])]:size-3.5 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         className,
       )}
+      asChild={asChild}
       {...props}
     >
-      {children}
-      <HugeiconsIcon
-        icon={Tick02Icon}
-        strokeWidth={2}
-        className="group-has-data-[slot=command-shortcut]/command-item:hidden ml-auto opacity-0 group-data-[checked=true]/command-item:opacity-100"
-      />
+      {asChild ? (
+        children
+      ) : (
+        <>
+          {children}
+          <HugeiconsIcon
+            icon={Tick02Icon}
+            strokeWidth={2}
+            className="group-has-data-[slot=command-shortcut]/command-item:hidden ml-auto opacity-0 group-data-[checked=true]/command-item:opacity-100"
+          />
+        </>
+      )}
     </CommandPrimitive.Item>
   );
 }

@@ -1,8 +1,8 @@
 /**
- * Rôle : Bucket privé `guc-documents`. URLs signées courtes (max 10 min),
- * `storage_key` opaque (jamais le nom original). Upload en streaming,
- * suppression physique réservée au worker de purge (la suppression
- * applicative est logique en base : `documents.deleted_at`).
+ * Rôle : primitives de stockage génériques pour les documents métier
+ * privés (`guc-documents`) et les images d'organisation publiques
+ * (`guc-organization-assets`). Chaque feature conserve la responsabilité
+ * de ses règles d'accès et de rétention.
  *
  * Dépend de :
  *   - apps/api/src/supabase/supabase.client.ts (token SUPABASE_CLIENT)
@@ -11,7 +11,8 @@
  * Ressources DB touchées : documents (via use-cases, pas directement ici)
  *
  * À respecter :
- *   - Jamais le nom original comme clé — uuid v4 + hash (généré par le use-case).
+ *   - Jamais le nom original comme clé — chaque feature construit une clé
+ *     opaque à partir d'identifiants techniques.
  *   - TTL max 10 minutes (600 s).
  *   - Vérifier `scan_status = 'clean'` AVANT de servir l'URL (fait par le
  *     use-case `signed-download-url`, pas ici — séparation des responsabilités).
@@ -30,7 +31,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { Readable } from 'node:stream';
+import { Readable } from 'node:stream';
 
 import type { AppConfiguration } from '../config/configuration';
 import { type GucSupabaseClient, SUPABASE_CLIENT } from './supabase.client';
@@ -43,11 +44,36 @@ import { type GucSupabaseClient, SUPABASE_CLIENT } from './supabase.client';
  * il est lié au provisioning Supabase (migration d'infrastructure).
  */
 export const GUC_DOCUMENTS_BUCKET = 'guc-documents' as const;
+export const GUC_ORGANIZATION_ASSETS_BUCKET =
+  'guc-organization-assets' as const;
+export const GUC_COUNTRY_ASSETS_BUCKET = 'guc-country-assets' as const;
+export const GUC_LOCALE_ASSETS_BUCKET = 'guc-locale-assets' as const;
+export const GUC_TAX_AUTHORITY_ASSETS_BUCKET =
+  'guc-tax-authority-assets' as const;
+export const GUC_TAX_OBLIGATION_TYPE_ASSETS_BUCKET =
+  'guc-tax-obligation-type-assets' as const;
+export const GUC_PRODUCT_CATEGORY_ASSETS_BUCKET =
+  'guc-product-category-assets' as const;
+export const GUC_IDENTIFIER_SCHEME_ASSETS_BUCKET =
+  'guc-identifier-scheme-assets' as const;
+
+export type PublicAssetBucket =
+  | typeof GUC_ORGANIZATION_ASSETS_BUCKET
+  | typeof GUC_COUNTRY_ASSETS_BUCKET
+  | typeof GUC_LOCALE_ASSETS_BUCKET
+  | typeof GUC_TAX_AUTHORITY_ASSETS_BUCKET
+  | typeof GUC_TAX_OBLIGATION_TYPE_ASSETS_BUCKET
+  | typeof GUC_IDENTIFIER_SCHEME_ASSETS_BUCKET
+  | typeof GUC_PRODUCT_CATEGORY_ASSETS_BUCKET;
+
+type StorageBucket = typeof GUC_DOCUMENTS_BUCKET | PublicAssetBucket;
 
 /**
  * Options d'upload.
  */
 export interface UploadOptions {
+  /** Bucket cible ; les documents restent dans le bucket privé par défaut. */
+  bucket?: StorageBucket;
   /**
    * Type MIME du fichier (ex. `application/pdf`, `image/jpeg`).
    * Doit correspondre au `mime_type` stocké en base — le use-case le fournit.
@@ -78,12 +104,17 @@ export interface UploadOptions {
 }
 
 /**
- * Service de stockage des pièces justificatives.
+ * Service générique de stockage des fichiers.
  *
- * Encapsule le bucket privé `guc-documents` :
+ * Encapsule les buckets de stockage applicatifs :
+ *   - `guc-documents` privé pour les documents métier ;
+ *   - `guc-organization-assets` public pour les images de profil publiques.
+ *
+ * Le service fournit :
  *   - upload en streaming (mémoire constante pour les gros PDF)
  *   - URL signée à TTL borné
- *   - suppression physique (purge de rétention uniquement)
+ *   - URL publique Supabase pour les fichiers du bucket public
+ *   - suppression physique quand la feature propriétaire le permet
  *   - vérification d'existence et téléchargement (document-intelligence)
  *
  * ⚠️ Ce service n'effectue aucune requête SQL. La vérification antivirus
@@ -129,7 +160,7 @@ export class StorageService {
   }
 
   /**
-   * Envoie un fichier dans le bucket privé en streaming.
+   * Envoie un fichier dans le bucket choisi en streaming.
    *
    * Le `Readable` Node.js est transmis directement au SDK Supabase
    * (`duplex: 'half'`), ce qui évite de charger tout le fichier en mémoire.
@@ -151,7 +182,7 @@ export class StorageService {
     options: UploadOptions,
   ): Promise<void> {
     const { data, error } = await this.supabase.storage
-      .from(this.bucket)
+      .from(options.bucket ?? this.bucket)
       .upload(key, stream, {
         contentType: options.contentType,
         upsert: options.upsert ?? false,
@@ -173,6 +204,42 @@ export class StorageService {
     }
 
     this.logger.debug(`Upload OK (key=${key}, path=${data.path})`);
+  }
+
+  /**
+   * Télécharge un fichier privé et expose les métadonnées nécessaires au
+   * contrôleur appelant pour construire une réponse en flux.
+   *
+   * @param key Clé opaque calculée par la feature propriétaire du fichier.
+   * @returns Flux, type MIME stocké et taille exacte du fichier.
+   */
+  async download(
+    key: string,
+    bucket: StorageBucket = this.bucket,
+  ): Promise<{ stream: Readable; contentType: string; contentLength: number }> {
+    const { data, error } = await this.supabase.storage
+      .from(bucket)
+      .download(key);
+
+    if (error) {
+      if (/not found/i.test(error.message)) {
+        throw new NotFoundException('Fichier introuvable.');
+      }
+      this.logger.error(
+        `Téléchargement échoué (key=${key}): ${error.message}`,
+        error.stack,
+      );
+      throw new ServiceUnavailableException(
+        'Le téléchargement du fichier a échoué.',
+      );
+    }
+
+    const buffer = Buffer.from(await data.arrayBuffer());
+    return {
+      stream: Readable.from(buffer),
+      contentType: data.type,
+      contentLength: buffer.length,
+    };
   }
 
   /**
@@ -230,22 +297,36 @@ export class StorageService {
   }
 
   /**
+   * Construit l'URL Supabase durable d'un objet du bucket public d'images.
+   *
+   * @param key Clé opaque reconstruite par la feature propriétaire.
+   * @returns URL HTTPS directe de Supabase Storage, sans URL API locale.
+   */
+  publicUrl(
+    key: string,
+    bucket: PublicAssetBucket = GUC_ORGANIZATION_ASSETS_BUCKET,
+  ): string {
+    return this.supabase.storage.from(bucket).getPublicUrl(key).data.publicUrl;
+  }
+
+  /**
    * Supprime physiquement un objet du bucket.
    *
-   * ⚠️ Réservé au worker `expiry-purger` (purge de rétention).
-   * La suppression applicative est **logique** en base :
-   * `UPDATE documents SET deleted_at = now(), deleted_by = $1`
-   * (trigger `document_guard` vérifie la cohérence).
+   * La politique de suppression est décidée par la feature propriétaire :
+   * les pièces comptables peuvent rester en suppression logique, tandis que
+   * les fichiers temporaires de création ou un upload compensatoire peuvent
+   * être supprimés physiquement.
    *
    * Idempotent : supprimer une clé inexistante ne lève pas d'erreur.
    *
    * @param key Clé opaque à supprimer.
    * @throws ServiceUnavailableException si Supabase Storage est indisponible.
    */
-  async delete(key: string): Promise<void> {
-    const { error } = await this.supabase.storage
-      .from(this.bucket)
-      .remove([key]);
+  async delete(
+    key: string,
+    bucket: StorageBucket = this.bucket,
+  ): Promise<void> {
+    const { error } = await this.supabase.storage.from(bucket).remove([key]);
 
     if (error) {
       // Supabase ne renvoie pas d'erreur pour une clé absente ; toute
@@ -271,13 +352,16 @@ export class StorageService {
    * @param key Clé opaque à vérifier.
    * @returns `true` si l'objet existe dans le bucket.
    */
-  async exists(key: string): Promise<boolean> {
+  async exists(
+    key: string,
+    bucket: StorageBucket = this.bucket,
+  ): Promise<boolean> {
     const lastSlash = key.lastIndexOf('/');
     const prefix = lastSlash >= 0 ? key.slice(0, lastSlash) : '';
     const filename = lastSlash >= 0 ? key.slice(lastSlash + 1) : key;
 
     const { data, error } = await this.supabase.storage
-      .from(this.bucket)
+      .from(bucket)
       .list(prefix, { search: filename, limit: 1 });
 
     if (error) {
@@ -294,56 +378,30 @@ export class StorageService {
   }
 
   /**
-   * Télécharge un objet en streaming.
+   * Assemble une clé de stockage à partir de segments techniques validés.
    *
-   * Utilisé par le service `document-intelligence` (OCR/parsing) qui ne
-   * doit jamais charger tout le fichier en mémoire.
+   * Les segments sont volontairement restreints afin d'interdire les
+   * séparateurs, les segments de remontée (`..`) et toute clé contrôlée par
+   * l'utilisateur. La feature appelante reste responsable de reconstruire
+   * exactement le même chemin lors d'une lecture ou d'une suppression.
    *
-   * @param key Clé opaque du document.
-   * @returns Flux lisible du fichier.
-   * @throws NotFoundException si la clé n'existe pas.
-   * @throws ServiceUnavailableException si Supabase Storage est indisponible.
+   * @param segments Parties opaques du chemin.
+   * @returns Clé relative au bucket choisi par la feature appelante.
+   * @throws Error si un segment est vide ou contient un caractère interdit.
    */
-  async download(key: string): Promise<Readable> {
-    const { data, error } = await this.supabase.storage
-      .from(this.bucket)
-      .download(key);
-
-    if (error) {
-      if (/not found/i.test(error.message)) {
-        throw new NotFoundException(`Document introuvable (key=${key}).`);
-      }
-      this.logger.error(
-        `Téléchargement échoué (key=${key}): ${error.message}`,
-        error.stack,
-      );
-      throw new ServiceUnavailableException(
-        'Le téléchargement du document a échoué.',
-      );
+  static buildKey(...segments: string[]): string {
+    if (
+      segments.length === 0 ||
+      segments.some(
+        (segment) =>
+          !segment ||
+          segment === '.' ||
+          segment === '..' ||
+          !/^[a-zA-Z0-9._-]+$/.test(segment),
+      )
+    ) {
+      throw new Error('Invalid storage key segment.');
     }
-
-    // `data` est un Blob — on le convertit en Readable Node.js.
-    const arrayBuffer = await data.arrayBuffer();
-    const { Readable } = await import('node:stream');
-    return Readable.from(Buffer.from(arrayBuffer));
-  }
-
-  /**
-   * Construit la clé opaque à partir de l'uuid de l'organisation et du
-   * hash SHA-256.
-   *
-   * Format : `<organization_id>/<sha256>` — le premier segment permet
-   * d'isoler les fichiers par organisation (défense en profondeur si un
-   * bucket policy venait à être mal configuré), le second garantit
-   * l'unicité par contenu (déduplication naturelle).
-   *
-   * ⚠️ Le nom original n'apparaît JAMAIS dans la clé.
-   *
-   * @param organizationId UUID de l'organisation propriétaire.
-   * @param sha256         Hash SHA-256 hexadécimal (64 caractères).
-   * @returns Clé opaque prête pour `upload()`.
-   */
-  static buildStorageKey(organizationId: string, sha256: string): string {
-    return `${organizationId}/${sha256}`;
+    return segments.join('/');
   }
 }

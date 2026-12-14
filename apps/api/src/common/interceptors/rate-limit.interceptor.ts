@@ -1,22 +1,22 @@
 /**
- * Rôle : Applique les politiques de rate-limit (`api_rate_limit_policies`)
- * aux requêtes authentifiées par token d'application. Utilise
- * `TokenBucketService` pour l'algorithme atomique Redis.
+ * Rôle : Applique le rate-limit partagé via `TokenBucketService` :
+ * politiques configurées pour les tokens d'application et bucket borné
+ * par utilisateur pour les requêtes de session ordinaires.
  *
  * Dépend de :
  *   - apps/api/src/common/rate-limit/token-bucket.service.ts
  *   - apps/api/src/common/redis/redis.service.ts (via TokenBucketService)
  *   - apps/api/src/common/decorators/current-context.decorator.ts
- *     (`RequestContext.rateLimitPolicy` + `membershipId`)
+ *     (`RequestContext.userId`, `rateLimitPolicy` + `membershipId`)
  *   - apps/api/src/database/tenant-context.ts (chargement de la policy)
  *
  * Ressources DB touchées : api_rate_limit_policies
  *
  * À respecter :
- *   - **Skip** si `ctx.rateLimitPolicy === null` (routes user, routes sans
- *     policy configurée) — les routes user ne sont pas concernées par ce
- *     mécanisme (rate-limit géré côté reverse proxy).
- *   - **Skip** si `ctx.membershipId === null` (pas d'installation — garde-fou).
+ *   - Les tokens d'application utilisent leur politique stockée en DB.
+ *   - Les utilisateurs authentifiés utilisent 120 requêtes de burst puis
+ *     2 requêtes/seconde, avec un bucket Redis partagé entre instances.
+ *   - **Skip** si le contexte n'a ni policy applicative ni utilisateur.
  *   - Charge la policy depuis `api_rate_limit_policies` avec un cache
  *     mémoire de 60 s : ces valeurs changent par admin et n'ont pas
  *     besoin d'une requête DB par requête HTTP.
@@ -53,6 +53,10 @@ import {
 
 /** Durée de vie du cache en mémoire (ms). */
 const POLICY_CACHE_TTL_MS = 60_000;
+const USER_API_RATE_LIMIT_POLICY: TokenBucketPolicy = {
+  capacity: 120,
+  leak_rate_per_second: 2,
+};
 
 interface CachedPolicy extends TokenBucketPolicy {
   cached_at: number;
@@ -93,23 +97,29 @@ export class RateLimitInterceptor implements NestInterceptor {
 
     const ctx = getOrInitContext(req);
 
-    // ── 1. Skip si aucun rate-limit configuré ──────────────────────────
-    if (ctx.rateLimitPolicy === null || ctx.membershipId === null) {
+    let policy: TokenBucketPolicy;
+    let key: string;
+    let subject: string;
+
+    if (ctx.rateLimitPolicy !== null && ctx.membershipId !== null) {
+      const configuredPolicy = await this.loadPolicy(ctx.rateLimitPolicy);
+      if (!configuredPolicy) {
+        this.logger.warn(
+          `Policy "${ctx.rateLimitPolicy}" introuvable — rate-limit ignoré`,
+        );
+        return next.handle();
+      }
+
+      policy = configuredPolicy;
+      key = `rate:install:${ctx.membershipId}:policy:${ctx.rateLimitPolicy}`;
+      subject = `installation=${ctx.membershipId}, policy=${ctx.rateLimitPolicy}`;
+    } else if (ctx.userId !== null) {
+      policy = USER_API_RATE_LIMIT_POLICY;
+      key = `rate:user:${ctx.userId}:api`;
+      subject = 'authenticated user';
+    } else {
       return next.handle();
     }
-
-    // ── 2. Charge la policy (avec cache) ───────────────────────────────
-    const policy = await this.loadPolicy(ctx.rateLimitPolicy);
-    if (!policy) {
-      // Policy absente de la DB (FK cassée) → fail-open, on log.
-      this.logger.warn(
-        `Policy "${ctx.rateLimitPolicy}" introuvable — rate-limit ignoré`,
-      );
-      return next.handle();
-    }
-
-    // ── 3. Consomme 1 token ────────────────────────────────────────────
-    const key = `rate:install:${ctx.membershipId}:policy:${ctx.rateLimitPolicy}`;
 
     let result;
     try {
@@ -117,7 +127,7 @@ export class RateLimitInterceptor implements NestInterceptor {
     } catch (err) {
       // Fail-open : Redis en panne ne doit pas bloquer l'API.
       this.logger.warn(
-        `Token bucket indisponible (key=${key}) : ${(err as Error).message}`,
+        `Token bucket indisponible (${subject}) : ${(err as Error).message}`,
       );
       return next.handle();
     }
@@ -139,7 +149,7 @@ export class RateLimitInterceptor implements NestInterceptor {
       res.setHeader('Retry-After', retryAfterSec);
 
       this.logger.warn(
-        `Rate-limit atteint (installation=${ctx.membershipId}, policy=${ctx.rateLimitPolicy}, retry_after=${retryAfterSec}s)`,
+        `Rate-limit atteint (${subject}, retry_after=${retryAfterSec}s)`,
       );
 
       // Le filtre global traduit `errors.too-many-requests.title/detail`.

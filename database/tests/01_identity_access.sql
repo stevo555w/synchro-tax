@@ -22,22 +22,85 @@ SELECT pg_temp.expect_error('challenge attempts bounded', $q$INSERT INTO verific
 SELECT pg_temp.expect_error('challenge must expire after creation', $q$INSERT INTO verification_challenges (user_id, channel, target, purpose, code_hash, expires_at) VALUES ('00000000-0000-0000-0000-0000000000a1', 'email', 'owner@a.test', 'signup', 'h', now() - interval '1 minute')$q$, '23514');
 SELECT pg_temp.expect_error('session revocation needs reason', $q$INSERT INTO user_sessions (user_id, token_hash, expires_at, revoked_at) VALUES ('00000000-0000-0000-0000-0000000000a1', 't1', now() + interval '1 day', now())$q$, '23514');
 
-INSERT INTO organization_identifiers (organization_id, scheme_code, value, is_primary) VALUES ('00000000-0000-0000-0000-00000000000a', 'cm_niu', 'M051812839210B', true);
-SELECT pg_temp.expect_error('an identifier belongs to one active organization', $q$INSERT INTO organization_identifiers (organization_id, scheme_code, value) VALUES ('00000000-0000-0000-0000-00000000000b', 'cm_niu', 'M051812839210B')$q$, '23505');
-SELECT pg_temp.expect_error('identifier must be uppercase', $q$INSERT INTO organization_identifiers (organization_id, scheme_code, value) VALUES ('00000000-0000-0000-0000-00000000000b', 'cm_niu', 'abc12345')$q$, '23514');
-SELECT pg_temp.expect_error('one scheme per organization', $q$INSERT INTO organization_identifiers (organization_id, scheme_code, value) VALUES ('00000000-0000-0000-0000-00000000000a', 'cm_niu', 'M0000000000000')$q$, '23505');
-SELECT pg_temp.expect_error('only one primary identifier', $q$INSERT INTO organization_identifiers (organization_id, scheme_code, value, is_primary) VALUES ('00000000-0000-0000-0000-00000000000a', 'ohada_rccm', 'RC/DLA/2020/B/1234', true)$q$, '23505');
-SELECT pg_temp.expect_error('a verified identifier needs date and source', $q$INSERT INTO organization_identifiers (organization_id, scheme_code, value, verification_result) VALUES ('00000000-0000-0000-0000-00000000000b', 'cm_niu', 'P000000000001Z', 'verified')$q$, '23514');
-UPDATE organizations SET country_code = 'GA' WHERE id = '00000000-0000-0000-0000-00000000000b';
-SELECT pg_temp.expect_error('a national scheme refuses another country', $q$INSERT INTO organization_identifiers (organization_id, scheme_code, value) VALUES ('00000000-0000-0000-0000-00000000000b', 'cm_niu', 'P000000000001Z')$q$, '23514');
-SELECT pg_temp.expect_ok('an OHADA-wide scheme works in any country', $q$INSERT INTO organization_identifiers (organization_id, scheme_code, value) VALUES ('00000000-0000-0000-0000-00000000000b', 'ohada_rccm', 'RC/LBV/2021/B/0042')$q$);
-SELECT pg_temp.expect_error('an unknown country is refused', $q$UPDATE organizations SET country_code = 'ZZ' WHERE id = '00000000-0000-0000-0000-00000000000b'$q$, '23503');
-UPDATE organizations SET country_code = 'CM' WHERE id = '00000000-0000-0000-0000-00000000000b';
-SELECT pg_temp.expect_ok('closing an organization releases its identifiers', $q$
-  UPDATE organizations SET closed_at = now() WHERE id = '00000000-0000-0000-0000-00000000000a';
-  INSERT INTO organization_identifiers (organization_id, scheme_code, value) VALUES ('00000000-0000-0000-0000-00000000000b', 'cm_niu', 'M051812839210B');
+INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value, is_primary)
+SELECT id, 'cm_niu', 'M051812839210B', true
+  FROM organization_authorities
+ WHERE organization_id = '00000000-0000-0000-0000-00000000000a' AND is_primary;
+SELECT pg_temp.expect_error('an identifier belongs to one active organization', $q$
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value)
+  SELECT id, 'cm_niu', 'M051812839210B' FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000b' AND is_primary
+$q$, '23505');
+SELECT pg_temp.expect_error('identifier must be uppercase', $q$
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value)
+  SELECT id, 'cm_niu', 'abc12345' FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000b' AND is_primary
+$q$, '23514');
+SELECT pg_temp.expect_error('one scheme per authority', $q$
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value)
+  SELECT id, 'cm_niu', 'M0000000000000' FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000a' AND is_primary
+$q$, '23505');
+SELECT pg_temp.expect_error('only one primary identifier per authority', $q$
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value, is_primary)
+  SELECT id, 'ohada_rccm', 'RC/DLA/2020/B/1234', true FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000a' AND is_primary
+$q$, '23505');
+SELECT pg_temp.expect_ok('primary identifiers are scoped per authority', $q$
+  WITH secondary_authority AS (
+    INSERT INTO tax_authorities (country_code, code, name, kind)
+    VALUES ('CM', 'cm_test_secondary', 'Secondary test authority', 'social_security')
+    RETURNING id
+  ), organization_authority AS (
+    INSERT INTO organization_authorities (organization_id, authority_id, is_primary)
+    SELECT '00000000-0000-0000-0000-00000000000a', id, false
+      FROM secondary_authority
+    RETURNING id
+  )
+  INSERT INTO organization_identifiers
+    (organization_authority_id, scheme_code, value, is_primary)
+  SELECT id, 'ohada_rccm', 'RC/DLA/2021/B/5678', true
+    FROM organization_authority
 $q$);
-UPDATE organizations SET closed_at = NULL WHERE id = '00000000-0000-0000-0000-00000000000a';
+SELECT pg_temp.expect_ok('replaced identifiers remain as inactive history', $q$
+  UPDATE organization_identifiers
+     SET active = false, is_primary = false
+   WHERE scheme_code = 'cm_niu'
+     AND organization_authority_id = (
+       SELECT id FROM organization_authorities
+        WHERE organization_id = '00000000-0000-0000-0000-00000000000a'
+          AND is_primary
+     );
+  INSERT INTO organization_identifiers
+    (organization_authority_id, scheme_code, value, is_primary)
+  SELECT id, 'cm_niu', 'M051812839210C', true
+    FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000a'
+     AND is_primary;
+$q$);
+SELECT pg_temp.expect_error('a verified identifier needs date and source', $q$
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value, verification_result)
+  SELECT id, 'cm_niu', 'P000000000001Z', 'verified' FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000b' AND is_primary
+$q$, '23514');
+SELECT pg_temp.expect_error('a national scheme refuses another country', $q$
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value)
+  SELECT id, 'cm_niu', 'P000000000001Z' FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000c' AND is_primary
+$q$, '23514');
+SELECT pg_temp.expect_ok('an OHADA-wide scheme works in any country', $q$
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value)
+  SELECT id, 'ohada_rccm', 'RC/LBV/2021/B/0042' FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000c' AND is_primary
+$q$);
+SELECT pg_temp.expect_error('an unknown country is refused', $q$UPDATE organizations SET country_code = 'ZZ' WHERE id = '00000000-0000-0000-0000-00000000000c'$q$, '23514');
+SELECT pg_temp.expect_ok('closing an organization releases its identifiers', $q$
+  UPDATE organizations SET closed_at = now(), closed_by = '00000000-0000-0000-0000-0000000000a1' WHERE id = '00000000-0000-0000-0000-00000000000a';
+  INSERT INTO organization_identifiers (organization_authority_id, scheme_code, value)
+  SELECT id, 'cm_niu', 'M051812839210B' FROM organization_authorities
+   WHERE organization_id = '00000000-0000-0000-0000-00000000000b' AND is_primary;
+$q$);
+UPDATE organizations SET closed_at = NULL, closed_by = NULL WHERE id = '00000000-0000-0000-0000-00000000000a';
 SELECT pg_temp.expect_error('verified needs a date', $q$UPDATE organizations SET verification_status = 'verified' WHERE id = '00000000-0000-0000-0000-00000000000b'$q$, '23514');
 SELECT pg_temp.expect_error('verification skips a step', $q$UPDATE organizations SET verification_status = 'verified', verified_at = now() WHERE id = '00000000-0000-0000-0000-00000000000b'$q$, '23514');
 SELECT pg_temp.expect_ok('verification follows the machine', $q$
@@ -62,6 +125,14 @@ SELECT pg_temp.expect_ok('platform assignment', $q$
   INSERT INTO platform_role_assignments (user_id, role_id, reason, granted_by)
   SELECT '00000000-0000-0000-0000-0000000000c1', id, 'validation des règles fiscales', '00000000-0000-0000-0000-0000000000a1' FROM roles WHERE code = 'rules_validator'
 $q$);
+SELECT pg_temp.expect_error('one active platform role per user', $q$
+  INSERT INTO platform_role_assignments (user_id, role_id, reason, granted_by)
+  SELECT '00000000-0000-0000-0000-0000000000c1', id, 'administration plateforme', '00000000-0000-0000-0000-0000000000a1' FROM roles WHERE code = 'platform_admin'
+$q$, '23505');
+SELECT pg_temp.expect_error('organization role holder cannot receive a platform role', $q$
+  INSERT INTO platform_role_assignments (user_id, role_id, reason, granted_by)
+  SELECT '00000000-0000-0000-0000-0000000000a2', id, 'administration plateforme', '00000000-0000-0000-0000-0000000000a1' FROM roles WHERE code = 'rules_validator'
+$q$, '23514');
 SELECT pg_temp.expect_error('duplicate active grant', $q$
   INSERT INTO access_grants (membership_id, role_id, granted_by)
   SELECT '00000000-0000-0000-0000-0000000000e2', id, '00000000-0000-0000-0000-0000000000a1' FROM roles WHERE code = 'accountant'

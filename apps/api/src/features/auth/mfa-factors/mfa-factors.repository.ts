@@ -14,7 +14,7 @@
  *
  * Ressources DB touchées : `mfa_factors`.
  *
- * À implémenter :
+ * Opérations exposées :
  *   - `findByIdForUser(ctx, userId, id)` → row ou null
  *   - `listForUser(ctx, userId, includeRevoked)` → rows
  *   - `findConfirmedTotpForUser(ctx, userId)` → row ou null (login MFA)
@@ -25,9 +25,9 @@
  *
  * À respecter :
  *   - Jamais d'interpolation : `$1`, `$2`, …
- *   - Ne JAMAIS sélectionner `secret_reference` dans les méthodes
- *     publiques (excepté `findConfirmedTotpForUser` qui doit le lire
- *     pour la vérification TOTP — mais le service ne l'expose jamais).
+ *   - Ne jamais exposer `secret_reference` dans les réponses. Le dépôt ne le
+ *     sélectionne que pour la vérification TOTP et pour supprimer le secret
+ *     Vault atomiquement à la révocation.
  *   - Contrainte `mfa_factors_one_totp_key` : un seul TOTP non révoqué
  *     par utilisateur — `create()` catch `23505` et le service traduit
  *     en `409 auth.mfa_already_enrolled`.
@@ -110,12 +110,8 @@ export interface CreateMfaFactorInput {
   /** Libellé optionnel. */
   label: string | null;
   /**
-   * Référence vers le secret TOTP (base32).
-   *
-   * ⚠️ En production, ce champ doit référencer un secret stocké dans un
-   * vault (Doppler, AWS Secrets Manager, Supabase Vault). Pour Phase 3,
-   * on stocke le secret base32 en clair dans la colonne — à remplacer
-   * avant la mise en production.
+   * Référence opaque `vault://<uuid>` vers le secret TOTP dans Supabase
+   * Vault. Le plaintext ne doit jamais être écrit dans cette colonne.
    */
   secretReference: string;
 }
@@ -260,6 +256,8 @@ export class MfaFactorsRepository extends SqlRepository {
 
   /**
    * Révoque un facteur (soft-delete via `revoked_at`).
+   * Si le facteur référence Supabase Vault, son secret est supprimé dans la
+   * même transaction PostgreSQL avant le commit.
    *
    * Idempotent : si déjà révoqué, retourne `null` (le service traduit
    * en 404 car l'appelant ne sait pas distinguer "déjà révoqué" de
@@ -271,16 +269,37 @@ export class MfaFactorsRepository extends SqlRepository {
     userId: string,
     id: string,
   ): Promise<MfaFactorRow | null> {
-    return this.queryOne<MfaFactorRow>(
-      ctx,
-      `UPDATE mfa_factors
-          SET revoked_at = now()
-        WHERE id = $1
-          AND user_id = $2
-          AND revoked_at IS NULL
-        RETURNING ${SELECT_COLUMNS_PUBLIC}`,
-      [id, userId],
-    );
+    return this.withTenant(ctx, async (q) => {
+      const { rows } = await q.query<MfaFactorRow>(
+        `UPDATE mfa_factors
+            SET revoked_at = now()
+          WHERE id = $1
+            AND user_id = $2
+            AND revoked_at IS NULL
+          RETURNING ${SELECT_COLUMNS_FULL}`,
+        [id, userId],
+      );
+      const factor = rows[0];
+      if (!factor) return null;
+
+      if (factor.secretReference !== null) {
+        const match =
+          /^vault:\/\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.exec(
+            factor.secretReference,
+          );
+        if (!match) {
+          throw new Error('mfa_factors contains an invalid Vault reference');
+        }
+        const secretId = match[1];
+        await q.query('SELECT public.delete_secret($1::uuid)', [secretId]);
+      }
+
+      return {
+        ...factor,
+        secretReference: null,
+        credentialId: null,
+      };
+    });
   }
 
   /**

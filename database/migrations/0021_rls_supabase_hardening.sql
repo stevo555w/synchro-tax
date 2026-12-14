@@ -10,6 +10,9 @@
 SET LOCAL search_path = public, extensions;
 
 -- 1. Tables portant organization_id : un seul prédicat, la liste d'organisations du contexte.
+--    Les tables marketplace (product_categories, product_attribute_definitions,
+--    catalog_item_images, catalog_item_attribute_values, product_type_suggestions)
+--    sont org-scoped : elles exigent la policy tenant_isolation.
 DO $$
 DECLARE
   t text;
@@ -20,7 +23,10 @@ BEGIN
     'journals', 'journal_entries', 'journal_lines', 'catalog_items', 'customer_advances', 'advance_applications',
     'credit_note_applications', 'employees', 'payroll_runs', 'payroll_lines', 'invoice_deliveries',
     'app_installations', 'app_installation_events', 'app_access_tokens', 'webhook_subscriptions',
-    'webhook_deliveries', 'metafield_values', 'app_subscriptions', 'oauth_authorization_codes'
+    'webhook_deliveries', 'metafield_values', 'app_subscriptions', 'oauth_authorization_codes',
+    -- MARKETPLACE (0018) : 5 tables org-scoped
+    'product_categories', 'product_attribute_definitions', 'catalog_item_images',
+    'catalog_item_attribute_values', 'product_type_suggestions'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('CREATE POLICY tenant_isolation ON %I USING (organization_id = ANY (app_organization_ids())) WITH CHECK (organization_id = ANY (app_organization_ids()))', t);
@@ -104,3 +110,8 @@ REVOKE INSERT, UPDATE, DELETE ON state_transitions, permissions, role_permission
 -- Catalogues qui forment le contrat de l'API : modifiés par migration, jamais par l'application.
 REVOKE INSERT, UPDATE, DELETE ON api_scopes, webhook_topics, extension_points, integration_capability_types FROM guc_app;
 REVOKE UPDATE, DELETE ON audit_events, exchange_rates FROM guc_app;
+
+-- MARKETPLACE (0018) : product_types est un référentiel global modifiable par migration
+-- uniquement. Le seed initial vit dans 0018 ; les ajouts/retraits ultérieurs passeront par
+-- une migration dédiée. guc_app ne doit jamais modifier cette table.
+REVOKE INSERT, UPDATE, DELETE ON product_types FROM guc_app;

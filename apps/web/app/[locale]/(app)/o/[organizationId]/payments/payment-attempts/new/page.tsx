@@ -1,25 +1,32 @@
-/**
- * Rôle : Page de création de `payment_attempts`. Monte le formulaire.
- *
- * Dépend de :
- *   - apps/web/features/payments/payment-attempts/payment-attempts-form.tsx
- *
- * Ressources DB touchées : payment_attempts
- *
- * À implémenter :
- *   - export default function PaymentAttemptsNewPage()
- *
- * À respecter :
- *   - Le formulaire valide côté client pour l'UX, mais le serveur reste l'autorité finale.
- *
- * Migrations d'origine : 0008_payments_links
- */
-/** Page création — squelette à compléter avec le formulaire réel. */
-export default function NewPage() {
+import Link from 'next/link';
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+
+export default async function NewPaymentAttemptPage({
+  params,
+}: {
+  params: Promise<{ locale: string; organizationId: string }>;
+}) {
+  const { locale, organizationId } = await params;
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">Nouveau — new</h1>
-      <p className="text-muted-foreground text-sm">Formulaire à implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <PageHeader
+        eyebrow="Paiements"
+        title="Initiation indisponible"
+        description="Le prestataire de paiement n’est pas raccordé à un flux d’initiation utilisable."
+      />
+      <div className="max-w-2xl rounded-xl border p-5">
+        <p className="text-muted-foreground text-sm">
+          L’API ne propose pas de route utilisateur pour créer une tentative de paiement. Aucun
+          paiement ne sera envoyé ni simulé depuis cette page.
+        </p>
+        <Link
+          className="mt-4 inline-flex rounded-md border px-4 py-2 text-sm"
+          href={`/${locale}/o/${organizationId}/payments/payment-attempts`}
+        >
+          Retour aux tentatives
+        </Link>
+      </div>
+    </PageContainer>
   );
 }

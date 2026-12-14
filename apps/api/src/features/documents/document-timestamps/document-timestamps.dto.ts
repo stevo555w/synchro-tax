@@ -1,49 +1,49 @@
 /**
- * Rôle : Schémas Zod de `document_timestamps` : création, modification, liste, filtres. Les CHECK de la base restent la référence — le schéma refuse tôt les entrées invalides. Aligné sur l'OpenAPI généré.
+ * Rôle : schémas de lecture des preuves d'horodatage RFC 3161.
  *
- * Dépend de :
- *   - apps/api/src/features/documents/document-timestamps/document-timestamps.repository.ts
+ * Une preuve est créée par le use case après réception d'un jeton TSA
+ * confirmé par contrat; le client ne peut pas fournir `authority`, hash,
+ * token ou dates. Aucune mise à jour/suppression générique n'est exposée.
+ * La seule mutation existante est l'enregistrement de la première date de
+ * vérification, conforme au trigger immuable SQL.
  *
- * Ressources DB touchées : document_timestamps
+ * Contraintes SQL :
+ *   - `hash_algorithm = 'sha256'`;
+ *   - jeton `bytea` entre 1 et 65 536 octets;
+ *   - unicité `(document_id, authority, stamped_at)`;
+ *   - `document_timestamps_guard` autorise uniquement la première
+ *     modification de `verified_at`.
  *
- * À implémenter :
- *   - export const CreateDocumentTimestampsSchema: z.ZodObject<...>
- *   - export const UpdateDocumentTimestampsSchema = CreateDocumentTimestampsSchema.partial()
- *   - export const ListDocumentTimestampsQuerySchema: z.ZodObject<{ limit?, cursor?, ...filtres }>
- *   - export type CreateDocumentTimestampsDto = z.infer<typeof CreateDocumentTimestampsSchema>
- *   - export type UpdateDocumentTimestampsDto = z.infer<typeof UpdateDocumentTimestampsSchema>
- *   - export type ListDocumentTimestampsQuery = z.infer<typeof ListDocumentTimestampsQuerySchema>
+ * Dépend de : Zod.
+ * Ressources DB touchées indirectement : `document_timestamps`.
+ * Migration d'origine : `0016_declarations_advanced`.
  *
- * À respecter :
- *   - Ne jamais autoriser l'écriture directe de id/organization_id/row_version.
- *   - Types PostgreSQL → Zod : NUMERIC → z.string().regex(/^-?\d+(\.\d+)?$/), timestamptz → z.string().datetime(), daterange → { from: z.string(), to: z.string() }.
- *   - Exporter aussi les types Row depuis le Repository pour cohérence.
- *   - Les champs calculés (created_at, updated_at) sont retirés du Create/Update.
- *
- * Migrations d'origine : 0016_declarations_advanced
+ * @module features/documents/document-timestamps/document-timestamps.dto
  */
+
 import { z } from 'zod';
 
-/** Schéma Zod pour la création d'un DocumentTimestamps. */
-export const CreateDocumentTimestampsSchema = z.object({
-  // TODO: déclarer les champs obligatoires/optionnels
-});
+/** Pagination des preuves horodatées d'un document. */
+export const ListDocumentTimestampsQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    cursor: z.string().optional(),
+  })
+  .strict();
 
-export const UpdateDocumentTimestampsSchema =
-  CreateDocumentTimestampsSchema.partial();
-
-/** Schéma Zod pour la liste paginée. */
-export const ListDocumentTimestampsQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
-  cursor: z.string().optional(),
-});
-
-export type CreateDocumentTimestampsDto = z.infer<
-  typeof CreateDocumentTimestampsSchema
->;
-export type UpdateDocumentTimestampsDto = z.infer<
-  typeof UpdateDocumentTimestampsSchema
->;
+/** Type inféré des paramètres de liste. */
 export type ListDocumentTimestampsQuery = z.infer<
   typeof ListDocumentTimestampsQuerySchema
 >;
+
+/** Réponse publique d'une preuve; token bytea converti en base64. */
+export interface DocumentTimestampResponse {
+  id: string;
+  documentId: string;
+  authority: string;
+  hashAlgorithm: 'sha256';
+  tokenBase64: string;
+  stampedAt: string;
+  verifiedAt: string | null;
+  createdAt: string;
+}

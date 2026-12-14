@@ -17,5 +17,8 @@ packages:
 allowBuilds:
   # Ne pas exécuter les scripts postinstall de ces paquets :
   '@parcel/watcher': false
+  '@scarf/scarf': false
   '@swc/core': false
+  esbuild: false
+  msgpackr-extract: false
   # Ajouter ici d'autres exceptions si nécessaire.

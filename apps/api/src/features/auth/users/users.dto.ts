@@ -32,7 +32,6 @@
 
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
-  IsEmail,
   IsEnum,
   IsOptional,
   IsString,
@@ -41,6 +40,8 @@ import {
   MinLength,
 } from 'class-validator';
 import { z } from 'zod';
+
+import { PLATFORM_ROLE_CODES } from '../../access/roles/roles.dto';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // CONSTANTES PARTAGÉES
@@ -70,11 +71,20 @@ export const ADMIN_STATUS_TARGETS = ['active', 'locked', 'disabled'] as const;
 
 export type AdminStatusTarget = (typeof ADMIN_STATUS_TARGETS)[number];
 
-/** Regex email (alignée `users_email_check`). */
-const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+/**
+ * Portées admises par le filtre de rôles de la liste des utilisateurs.
+ *
+ * `none` désigne un compte sans attribution plateforme ni grant
+ * d'organisation actuellement effectif.
+ */
+export const USER_ROLE_SCOPE_FILTERS = [
+  'platform',
+  'organization',
+  'none',
+] as const;
 
-/** Regex téléphone E.164 (alignée `users_phone_e164_check`). */
-const PHONE_E164_REGEX = /^\+[1-9][0-9]{7,14}$/;
+/** Portée sélectionnable dans le filtre des rôles des utilisateurs. */
+export type UserRoleScopeFilter = (typeof USER_ROLE_SCOPE_FILTERS)[number];
 
 /** Regex code locale (alignée `locales_code_check`). */
 const LOCALE_REGEX = /^[a-z]{2,3}$/;
@@ -84,37 +94,44 @@ const LOCALE_REGEX = /^[a-z]{2,3}$/;
 // ══════════════════════════════════════════════════════════════════════════════
 
 /**
- * Schéma de mise à jour d'un utilisateur (admin ou self).
+ * Schéma de mise à jour d'un utilisateur (self-service via
+ * `PATCH /v1/me`).
  *
- * Tous les champs sont optionnels — patch partiel. `email` et `phone`
- * normalisés (lowercase / trim). `locale` doit exister dans `locales`.
+ * ⚠️ **`email` et `phoneE164` NE SONT PLUS modifiables ici** — depuis
+ *    la refonte "contact change sécurisé", le changement de contact
+ *    passe par un flow de vérification dédié :
+ *      `POST /v1/me/contact-change/request` (étape 1)
+ *      `POST /v1/me/contact-change/verify` (étape 2)
+ *      `POST /v1/auth/contact-change/cancel` (annulation via lien mail)
  *
- * ⚠️ `status` N'est PAS exposé ici (voir `ChangeUserStatusSchema`).
- * ⚠️ Les champs vérifiés (`email_verified_at`, `phone_verified_at`) ne
- *    sont pas modifiables — la vérification passe par
- *    `verify-contact.use-case`.
+ *    **Raison** — un attaquant avec un session token volé (XSS,
+ *    malware, device oublié) pouvait changer l'email/phone SANS
+ *    confirmation, verrouillant l'utilisateur légitime hors de son
+ *    compte. Le nouveau flow exige :
+ *      1. `currentPassword` (si le compte en a un) ;
+ *      2. une demande de livraison du code au NOUVEAU contact
+ *         (email → `email-change-verify.html` / SMS via gateway) ;
+ *      3. un mail de notification à l'ANCIEN contact (avec lien
+ *         d'annulation, `email-change-notify.html` /
+ *         `phone-change-notify.html`).
+ *
+ * ⚠️ **Breaking change API** — un `PATCH /v1/me` contenant `email` ou
+ *    `phoneE164` est rejeté 400 (`unrecognized key`). Le frontend
+ *    DOIT migrer vers les nouveaux endpoints. **Coordination
+ *    obligatoire** — cf. section "Avant Phase B".
+ *
+ * ⚠️ **Champs restants** — `fullName` (nom affiché) et `locale`
+ *    (langue des emails/notifications). Ces champs ne sont PAS
+ *    critiques pour la sécurité — pas besoin de vérification.
+ *    Un attaquant qui les change cause un désagrément cosmétique,
+ *    pas une prise de contrôle.
  */
 export const UpdateUserSchema = z
   .object({
     fullName: z.string().trim().min(2).max(200).optional(),
-    email: z
-      .string()
-      .trim()
-      .toLowerCase()
-      .regex(EMAIL_REGEX, 'Format email invalide')
-      .max(320)
-      .optional(),
-    phoneE164: z
-      .string()
-      .trim()
-      .regex(PHONE_E164_REGEX, 'Format E.164 requis (ex. +237655000000)')
-      .optional(),
-    locale: z
-      .string()
-      .regex(LOCALE_REGEX, 'Code langue ISO 639 invalide')
-      .optional(),
+    locale: z.string().regex(LOCALE_REGEX).optional(),
   })
-  .strict(); // ⚠️ rejette tout champ inconnu (defense-in-depth)
+  .strict();
 
 export type UpdateUserDto = z.infer<typeof UpdateUserSchema>;
 
@@ -158,9 +175,14 @@ export type AnonymizeUserDto = z.infer<typeof AnonymizeUserSchema>;
  *
  * Filtres :
  *   - `status`          — égalité sur user_status
+ *   - `roleCode`        — code de rôle actif, ou `none` si aucun rôle
+ *   - `roleScopeKind`   — attribution plateforme, grant d'organisation,
+ *                         ou absence de rôle effectif
  *   - `search`          — ILIKE sur full_name/email/phone (trigram)
  *   - `hasEmail`        — email IS NOT NULL
  *   - `hasPhone`        — phone_e164 IS NOT NULL
+ *   - `emailVerified`   — email present and verification state matches
+ *   - `phoneVerified`   — phone present and verification state matches
  *   - `locale`          — égalité
  *   - `createdAfter` / `createdBefore` — range timestamptz
  *   - `cursor` / `limit` — pagination keyset (created_at, id)
@@ -173,6 +195,10 @@ export const ListUsersQuerySchema = z
     limit: z.coerce.number().int().min(1).max(200).default(50),
     cursor: z.string().optional(),
     status: z.enum(USER_STATUSES).optional(),
+    roleCode: z
+      .union([z.string().trim().min(1).max(100), z.literal('none')])
+      .optional(),
+    roleScopeKind: z.enum(USER_ROLE_SCOPE_FILTERS).optional(),
     search: z.string().trim().min(1).max(200).optional(),
     hasEmail: z
       .union([z.boolean(), z.enum(['true', 'false'])])
@@ -182,13 +208,24 @@ export const ListUsersQuerySchema = z
       .union([z.boolean(), z.enum(['true', 'false'])])
       .transform((v) => v === true || v === 'true')
       .optional(),
+    emailVerified: z
+      .union([z.boolean(), z.enum(['true', 'false'])])
+      .transform((v) => v === true || v === 'true')
+      .optional(),
+    phoneVerified: z
+      .union([z.boolean(), z.enum(['true', 'false'])])
+      .transform((v) => v === true || v === 'true')
+      .optional(),
     locale: z.string().regex(LOCALE_REGEX).optional(),
-    createdAfter: z.string().datetime().optional(),
-    createdBefore: z.string().datetime().optional(),
+    createdAfter: z.iso.datetime().optional(),
+    createdBefore: z.iso.datetime().optional(),
   })
   .strict();
 
 export type ListUsersQuery = z.infer<typeof ListUsersQuerySchema>;
+
+/** Code d'un rôle attribuable au niveau global du compte. */
+export type PlatformRoleCode = (typeof PLATFORM_ROLE_CODES)[number];
 
 // ══════════════════════════════════════════════════════════════════════════════
 // CLASS-VALIDATOR DTOs (uniquement pour OpenAPI)
@@ -201,6 +238,10 @@ export type ListUsersQuery = z.infer<typeof ListUsersQuerySchema>;
 /**
  * Corps de `PATCH /v1/platform/users/:id` (et `PATCH /v1/me` pour les
  * champs self).
+ *
+ * ⚠️ **`email` et `phoneE164` retirés** — le changement de contact
+ * passe par `/v1/me/contact-change/request` (vérification en 2
+ * étapes). Voir `RequestContactChangeSchema` dans `auth.dto.ts`.
  *
  * Représentation OpenAPI uniquement — voir `UpdateUserSchema` pour la
  * validation réelle.
@@ -217,28 +258,6 @@ export class UpdateUserRequest {
   @MinLength(2)
   @MaxLength(200)
   fullName?: string;
-
-  @ApiPropertyOptional({
-    description:
-      'Email (normalisé en minuscules). Doit être unique parmi les comptes actifs.',
-    example: 'amina@example.cm',
-    format: 'email',
-    maxLength: 320,
-  })
-  @IsOptional()
-  @IsEmail()
-  @MaxLength(320)
-  email?: string;
-
-  @ApiPropertyOptional({
-    description: 'Téléphone E.164 (indicatif international, sans espaces).',
-    example: '+237655000000',
-    pattern: '^\\+[1-9][0-9]{7,14}$',
-  })
-  @IsOptional()
-  @IsString()
-  @Matches(PHONE_E164_REGEX)
-  phoneE164?: string;
 
   @ApiPropertyOptional({
     description:
@@ -311,16 +330,65 @@ export class UserResponse {
   @ApiProperty({ example: 'Amina Fotso' })
   fullName!: string;
 
-  @ApiProperty({ nullable: true, format: 'email' })
+  /**
+   * Adresse e-mail de l’utilisateur. `null` si le compte a été créé uniquement avec un numéro de
+   * téléphone.
+   */
+  @ApiProperty({
+    description:
+      'Adresse e-mail de l’utilisateur. `null` si le compte a été créé uniquement avec un numéro de téléphone.',
+    type: String,
+    nullable: true,
+    format: 'email',
+  })
   email!: string | null;
 
-  @ApiProperty({ nullable: true, format: 'date-time' })
+  /** URL de l’avatar de l’utilisateur. `null` si aucun avatar n’a été défini. */
+  @ApiProperty({
+    description:
+      'URL de l’avatar de l’utilisateur. `null` si aucun avatar n’a été défini.',
+    type: String,
+    nullable: true,
+    format: 'uri',
+  })
+  avatarUrl!: string | null;
+
+  /**
+   * Date et heure de vérification de l’adresse e-mail (UTC). `null` si aucune adresse e-mail n’a été
+   * vérifiée.
+   */
+  @ApiProperty({
+    description:
+      'Date et heure de vérification de l’adresse e-mail (UTC). `null` si aucune adresse e-mail n’a été vérifiée.',
+    type: String,
+    nullable: true,
+    format: 'date-time',
+  })
   emailVerifiedAt!: string | null;
 
-  @ApiProperty({ nullable: true, example: '+237655000000' })
+  /**
+   * Numéro de téléphone de l’utilisateur au format E.164. `null` si le compte a été créé uniquement avec
+   * une adresse e-mail.
+   */
+  @ApiProperty({
+    description:
+      'Numéro de téléphone de l’utilisateur au format E.164. `null` si le compte a été créé uniquement avec une adresse e-mail.',
+    type: String,
+    nullable: true,
+    example: '+237655000000',
+  })
   phoneE164!: string | null;
 
-  @ApiProperty({ nullable: true, format: 'date-time' })
+  /**
+   * Date et heure de vérification du numéro de téléphone (UTC). `null` si aucun numéro n’a été vérifié.
+   */
+  @ApiProperty({
+    description:
+      'Date et heure de vérification du numéro de téléphone (UTC). `null` si aucun numéro n’a été vérifié.',
+    type: String,
+    nullable: true,
+    format: 'date-time',
+  })
   phoneVerifiedAt!: string | null;
 
   @ApiProperty({ enum: USER_STATUSES })
@@ -329,7 +397,17 @@ export class UserResponse {
   @ApiProperty({ example: 'fr' })
   locale!: string;
 
-  @ApiProperty({ nullable: true, format: 'date-time' })
+  /**
+   * Date et heure de la dernière connexion réussie (UTC). `null` si l’utilisateur ne s’est jamais
+   * connecté.
+   */
+  @ApiProperty({
+    description:
+      'Date et heure de la dernière connexion réussie (UTC). `null` si l’utilisateur ne s’est jamais connecté.',
+    type: String,
+    nullable: true,
+    format: 'date-time',
+  })
   lastLoginAt!: string | null;
 
   @ApiProperty({ format: 'date-time' })
@@ -338,6 +416,236 @@ export class UserResponse {
   @ApiProperty({ format: 'date-time' })
   updatedAt!: string;
 
-  @ApiProperty({ nullable: true, format: 'date-time' })
+  /**
+   * Date et heure de l’anonymisation RGPD (UTC). `null` tant que le compte n’a pas été anonymisé.
+   */
+  @ApiProperty({
+    description:
+      'Date et heure de l’anonymisation RGPD (UTC). `null` tant que le compte n’a pas été anonymisé.',
+    type: String,
+    nullable: true,
+    format: 'date-time',
+  })
   anonymizedAt!: string | null;
+}
+
+/**
+ * Ligne retournée exclusivement par la liste administrative des comptes,
+ * enrichie des rôles actuellement effectifs dans les deux scopes.
+ */
+export class PlatformUserListItemResponse extends UserResponse {
+  @ApiProperty({
+    description: 'Codes des rôles globaux actuellement attribués au compte.',
+    type: [String],
+    enum: PLATFORM_ROLE_CODES,
+  })
+  platformRoles!: PlatformRoleCode[];
+
+  @ApiProperty({
+    description:
+      'Rôles actuellement accordés par les grants effectifs des organisations ' +
+      'auxquelles le compte appartient.',
+    type: () => [PlatformOrganizationRoleResponse],
+  })
+  organizationRoles!: PlatformOrganizationRoleResponse[];
+}
+
+/**
+ * Fiche d'administration d'un utilisateur, avec ses rôles plateforme et
+ * organisation actuellement effectifs.
+ */
+export class PlatformUserDetailResponse extends UserResponse {
+  @ApiProperty({
+    description: 'Codes des rôles globaux actuellement attribués au compte.',
+    type: [String],
+    enum: PLATFORM_ROLE_CODES,
+  })
+  platformRoles!: PlatformRoleCode[];
+
+  @ApiProperty({
+    description:
+      'Rôles actuellement accordés par les grants effectifs des organisations ' +
+      'auxquelles le compte appartient.',
+    type: () => [PlatformOrganizationRoleResponse],
+  })
+  organizationRoles!: PlatformOrganizationRoleResponse[];
+}
+
+/**
+ * Rôle d'organisation actuellement effectif sur le compte.
+ *
+ * Le rôle est associé au nom de l'organisation pour ne jamais confondre
+ * des codes identiques provenant de tenants différents.
+ */
+export class PlatformOrganizationRoleResponse {
+  /** Code métier du rôle. */
+  @ApiProperty({ description: 'Code métier du rôle attribué.' })
+  roleCode!: string;
+
+  /** Libellé de rôle configuré dans le catalogue. */
+  @ApiProperty({ description: 'Libellé du rôle dans le catalogue.' })
+  roleLabel!: string;
+
+  /** UUID de l'organisation qui porte le grant. */
+  @ApiProperty({
+    description: 'UUID de l’organisation concernée.',
+    format: 'uuid',
+  })
+  organizationId!: string;
+
+  /** Nom d'affichage de l'organisation. */
+  @ApiProperty({ description: 'Nom d’affichage de l’organisation.' })
+  organizationName!: string;
+}
+
+/**
+ * Description lisible d'une permission accordée par un rôle effectif.
+ */
+export class UserRolePermissionResponse {
+  /** Code stable de la permission. */
+  @ApiProperty({ description: 'Code stable de la permission.' })
+  code!: string;
+
+  /** Description lisible du droit accordé. */
+  @ApiProperty({ description: 'Description lisible du droit accordé.' })
+  description!: string;
+}
+
+/**
+ * Attribution de rôle effective et permissions qu'elle accorde.
+ *
+ * La source distingue les assignations plateforme des grants associés à
+ * un membership d'organisation. Seules les attributions actuellement
+ * effectives sont retournées.
+ */
+export class UserRolePermissionAssignmentResponse {
+  /** UUID de la ligne d'attribution ou du grant. */
+  @ApiProperty({
+    description: 'UUID de l’attribution de rôle.',
+    format: 'uuid',
+  })
+  assignmentId!: string;
+
+  /** Origine du rôle. */
+  @ApiProperty({
+    description: 'Origine de l’attribution.',
+    enum: ['platform', 'organization'],
+  })
+  source!: 'platform' | 'organization';
+
+  /** UUID du rôle attribué. */
+  @ApiProperty({ description: 'UUID du rôle attribué.', format: 'uuid' })
+  roleId!: string;
+
+  /** Code métier du rôle attribué. */
+  @ApiProperty({ description: 'Code métier du rôle attribué.' })
+  roleCode!: string;
+
+  /** Libellé du rôle attribué. */
+  @ApiProperty({ description: 'Libellé du rôle attribué.' })
+  roleLabel!: string;
+
+  /** UUID du membership pour un grant d'organisation, sinon `null`. */
+  @ApiProperty({
+    description:
+      'UUID du membership concerné; `null` pour une attribution plateforme.',
+    type: String,
+    format: 'uuid',
+    nullable: true,
+  })
+  membershipId!: string | null;
+
+  /** UUID de l'organisation pour un grant d'organisation, sinon `null`. */
+  @ApiProperty({
+    description:
+      'UUID de l’organisation concernée; `null` pour une attribution plateforme.',
+    type: String,
+    format: 'uuid',
+    nullable: true,
+  })
+  organizationId!: string | null;
+
+  /** Nom de l'organisation concernée, ou `null` pour une attribution plateforme. */
+  @ApiProperty({
+    description:
+      'Nom de l’organisation concernée; `null` pour une attribution plateforme.',
+    type: String,
+    nullable: true,
+  })
+  organizationName!: string | null;
+
+  /** Motif d'attribution plateforme, ou `null` pour un grant d'organisation. */
+  @ApiProperty({
+    description:
+      'Motif d’attribution plateforme; `null` pour un grant d’organisation.',
+    type: String,
+    nullable: true,
+  })
+  reason!: string | null;
+
+  /** UUID de la personne ayant accordé le rôle. */
+  @ApiProperty({
+    description: 'UUID de la personne ayant accordé le rôle.',
+    format: 'uuid',
+  })
+  grantedBy!: string;
+
+  /** Nom affiché de la personne ayant accordé le rôle. */
+  @ApiProperty({
+    description: 'Nom affiché de la personne ayant accordé le rôle.',
+  })
+  grantedByFullName!: string;
+
+  /** Date d'attribution du rôle. */
+  @ApiProperty({
+    description: 'Date et heure d’attribution (UTC).',
+    format: 'date-time',
+  })
+  grantedAt!: string;
+
+  /** Début de période du grant organisationnel, si défini. */
+  @ApiProperty({
+    description: 'Début de période du grant, `null` si sans limite.',
+    type: String,
+    format: 'date',
+    nullable: true,
+  })
+  periodFrom!: string | null;
+
+  /** Fin de période du grant organisationnel, si définie. */
+  @ApiProperty({
+    description: 'Fin de période du grant, `null` si sans limite.',
+    type: String,
+    format: 'date',
+    nullable: true,
+  })
+  periodTo!: string | null;
+
+  /** Date d'expiration du grant organisationnel, si définie. */
+  @ApiProperty({
+    description: 'Expiration du grant, `null` si sans limite.',
+    type: String,
+    format: 'date-time',
+    nullable: true,
+  })
+  validUntil!: string | null;
+
+  /** Permissions et descriptions héritées de ce rôle. */
+  @ApiProperty({
+    description: 'Permissions héritées du rôle, avec leurs descriptions.',
+    type: () => [UserRolePermissionResponse],
+  })
+  permissions!: UserRolePermissionResponse[];
+}
+
+/**
+ * Réponse de `GET /v1/platform/users/:id/permissions`.
+ */
+export class PlatformUserPermissionsResponse {
+  /** Attributions effectives et permissions résultantes du compte. */
+  @ApiProperty({
+    description: 'Attributions de rôle effectives et permissions associées.',
+    type: () => [UserRolePermissionAssignmentResponse],
+  })
+  items!: UserRolePermissionAssignmentResponse[];
 }

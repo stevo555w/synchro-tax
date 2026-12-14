@@ -1,45 +1,48 @@
 'use client';
 
 /**
- * Rôle : Error boundary du groupe (app) — Client Component obligatoire.
- *
- * À implémenter :
- *   - export default function AppError({ error, reset })
+ * Error boundary du segment authentifié. Réutilise l'écran d'erreur localisé
+ * tout en restant sous le layout de session qui fournit son contexte.
  */
-import { useEffect } from 'react';
-import Link from 'next/link';
+import LocaleError, { type LocaleErrorProps } from '../error';
+import { usePathname } from '@/i18n/navigation';
+import {
+  adminPaths,
+  dashboardPaths,
+  getAdminCountryCodeFromPathname,
+} from '@/lib/constants/routes';
+import { currentOrganizationPath } from '@/lib/utils/organization-path';
+import { useAuth } from '@/providers/auth-provider';
+import { PERMISSION } from '@/lib/constants/permissions';
+import { useTaxScope } from '@/features/tax/scope/hooks';
 
-/**
- * Error boundary locale — Next.js 16 impose 'use client'.
- * Affiche un message compréhensible + bouton Réessayer + lien Accueil.
- * Log uniquement le digest (jamais le message — PII).
- */
-export default function LocaleError({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
-  useEffect(() => {
-    console.error('[guc:ui] locale error digest=', error.digest);
-  }, [error.digest]);
+/** Affiche le fallback commun pour les erreurs des pages authentifiées. */
+export default function AuthenticatedAppError(props: LocaleErrorProps) {
+  const { session } = useAuth();
+  const pathname = usePathname();
+  const hasTaxValidation =
+    session?.platformPermissions.has(PERMISSION.PLATFORM_VALIDATE_RULES) ?? false;
+  const taxScope = useTaxScope({ enabled: hasTaxValidation });
+  const countryCode =
+    getAdminCountryCodeFromPathname(pathname) ?? taxScope.data?.countryCode ?? null;
+  const platformHomePath = session?.platformPermissions.size
+    ? countryCode
+      ? adminPaths.countryHome(countryCode)
+      : taxScope.data?.roleCode === 'rules_validator'
+        ? adminPaths.tax
+        : adminPaths.home
+    : null;
+  const routeOrganizationId = pathname.match(/^\/o\/([^/]+)/)?.[1];
+  const routeOrganization = routeOrganizationId
+    ? session?.organizations.find((organization) => organization.id === routeOrganizationId)
+    : undefined;
+  const homeHref =
+    platformHomePath ??
+    (routeOrganization
+      ? currentOrganizationPath(session?.organizations ?? [], routeOrganization.id)
+      : null) ??
+    currentOrganizationPath(session?.organizations ?? [], session?.currentOrganizationId) ??
+    dashboardPaths.home;
 
-  return (
-    <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-24 text-center">
-      <h1 className="text-xl font-semibold">Une erreur inattendue est survenue</h1>
-      <p className="text-muted-foreground text-sm">L'incident a été enregistré.</p>
-      <div className="flex gap-2">
-        <button
-          onClick={reset}
-          className="bg-primary text-primary-foreground rounded-md px-4 py-2 text-sm"
-        >
-          Réessayer
-        </button>
-        <Link href="/fr" className="rounded-md border px-4 py-2 text-sm">
-          Accueil
-        </Link>
-      </div>
-    </div>
-  );
+  return <LocaleError {...props} homeHref={homeHref} />;
 }

@@ -21,17 +21,48 @@
 
 import type { NextConfig } from 'next';
 import createNextIntlPlugin from 'next-intl/plugin';
+import { env } from '@/lib/types/env';
 
 const withNextIntl = createNextIntlPlugin('./i18n/request.ts');
+
+const REFERENCE_COUNTRIES_SOURCE =
+  'https://raw.githubusercontent.com/mledoze/countries/master/countries.json';
 
 const nextConfig: NextConfig = {
   transpilePackages: ['@workspace/ui'],
   turbopack: {},
   experimental: {
     globalNotFound: true,
+    optimizePackageImports: ['@hugeicons/core-free-icons'],
   },
+  allowedDevOrigins: ['192.168.1.43', '10.162.250.70'],
+
+  async rewrites() {
+    return [
+      {
+        source: '/api/reference/countries',
+        destination: REFERENCE_COUNTRIES_SOURCE,
+      },
+    ];
+  },
+
   images: {
-    remotePatterns: [{ protocol: 'https', hostname: 'images.unsplash.com' }],
+    remotePatterns: [
+      { protocol: 'https', hostname: 'images.unsplash.com' },
+      { protocol: 'https', hostname: new URL(env.NEXT_PUBLIC_SUPABASE_URL).hostname },
+      { protocol: 'https', hostname: 'www.google.com', pathname: '/s2/favicons' },
+      { protocol: 'https', hostname: '*.supabase.co', pathname: '/storage/**' },
+      {
+        protocol: 'https',
+        hostname: 'cdn.jsdelivr.net',
+        pathname: '/gh/devicons/devicon/icons/**',
+      },
+      {
+        protocol: 'https',
+        hostname: 'cdn.jsdelivr.net',
+        pathname: '/npm/@fortawesome/fontawesome-free@6.7.2/svgs/solid/**',
+      },
+    ],
   },
 };
 

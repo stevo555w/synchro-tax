@@ -1,44 +1,97 @@
 /**
- * Rôle : Schémas Zod de `document_links` : création, modification, liste, filtres. Les CHECK de la base restent la référence — le schéma refuse tôt les entrées invalides. Aligné sur l'OpenAPI généré.
+ * Rôle : schémas Zod des cibles polymorphes autorisées pour un rattachement
+ * documentaire et des paramètres de liste.
  *
- * Dépend de :
- *   - apps/api/src/features/documents/document-links/document-links.repository.ts
+ * Une cible parmi cinq est obligatoire : écriture comptable, facture,
+ * dossier déclaratif, tentative de paiement ou profil de l'organisation.
+ * La validation de forme est complétée par les clés étrangères composites
+ * `(target_id, organization_id)` de PostgreSQL.
  *
- * Ressources DB touchées : document_links
+ * Contraintes SQL :
+ *   - `document_links_exactly_one_target` garantit une cible exacte;
+ *   - index uniques partiels par document et cible préviennent les doublons;
+ *   - `document_links_guard` refuse les documents supprimés/infectés.
  *
- * À implémenter :
- *   - export const CreateDocumentLinksSchema: z.ZodObject<...>
- *   - export const UpdateDocumentLinksSchema = CreateDocumentLinksSchema.partial()
- *   - export const ListDocumentLinksQuerySchema: z.ZodObject<{ limit?, cursor?, ...filtres }>
- *   - export type CreateDocumentLinksDto = z.infer<typeof CreateDocumentLinksSchema>
- *   - export type UpdateDocumentLinksDto = z.infer<typeof UpdateDocumentLinksSchema>
- *   - export type ListDocumentLinksQuery = z.infer<typeof ListDocumentLinksQuerySchema>
+ * Dépend de : Zod.
+ * Ressources DB touchées indirectement : `document_links`, `documents`.
+ * Migration d'origine : `0008_payments_links`; garde `0010_guards_views`.
  *
- * À respecter :
- *   - Ne jamais autoriser l'écriture directe de id/organization_id/row_version.
- *   - Types PostgreSQL → Zod : NUMERIC → z.string().regex(/^-?\d+(\.\d+)?$/), timestamptz → z.string().datetime(), daterange → { from: z.string(), to: z.string() }.
- *   - Exporter aussi les types Row depuis le Repository pour cohérence.
- *   - Les champs calculés (created_at, updated_at) sont retirés du Create/Update.
- *
- * Migrations d'origine : 0008_payments_links
+ * @module features/documents/document-links/document-links.dto
  */
+
 import { z } from 'zod';
 
-/** Schéma Zod pour la création d'un DocumentLinks. */
-export const CreateDocumentLinksSchema = z.object({
-  // TODO: déclarer les champs obligatoires/optionnels
-});
+/** Cibles polymorphes réellement prises en charge par le schéma SQL. */
+export const DOCUMENT_LINK_TARGET_TYPES = [
+  'accounting_entry',
+  'invoice',
+  'declaration_case',
+  'payment_attempt',
+  'organization_profile',
+] as const;
 
-export const UpdateDocumentLinksSchema = CreateDocumentLinksSchema.partial();
+/** Union discriminante des cinq formes de rattachement possibles. */
+export const DocumentLinkTargetSchema = z.discriminatedUnion('targetType', [
+  z
+    .object({
+      targetType: z.literal('accounting_entry'),
+      targetId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({ targetType: z.literal('invoice'), targetId: z.string().uuid() })
+    .strict(),
+  z
+    .object({
+      targetType: z.literal('declaration_case'),
+      targetId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      targetType: z.literal('payment_attempt'),
+      targetId: z.string().uuid(),
+    })
+    .strict(),
+  z.object({ targetType: z.literal('organization_profile') }).strict(),
+]);
 
-/** Schéma Zod pour la liste paginée. */
-export const ListDocumentLinksQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(200).optional().default(50),
-  cursor: z.string().optional(),
-});
+/** Cible complète validée pour créer, comparer ou supprimer un lien. */
+export type DocumentLinkTarget = z.infer<typeof DocumentLinkTargetSchema>;
 
-export type CreateDocumentLinksDto = z.infer<typeof CreateDocumentLinksSchema>;
-export type UpdateDocumentLinksDto = z.infer<typeof UpdateDocumentLinksSchema>;
+/** Body accepté pour l'opération de rattachement. */
+export const CreateDocumentLinkSchema = DocumentLinkTargetSchema;
+
+/** Type inféré pour la création d'un rattachement. */
+export type CreateDocumentLinkDto = z.infer<typeof CreateDocumentLinkSchema>;
+
+/** Query stricte d'une liste de rattachements d'une cible donnée. */
+export const ListDocumentLinksQuerySchema = z
+  .object({
+    targetType: z.enum(DOCUMENT_LINK_TARGET_TYPES),
+    targetId: z.string().uuid().optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    cursor: z.string().optional(),
+  })
+  .strict()
+  .superRefine((query, context) => {
+    const profileTarget = query.targetType === 'organization_profile';
+    if (profileTarget && query.targetId !== undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetId'],
+        message: 'Le profil de l’organisation ne prend pas de targetId.',
+      });
+    } else if (!profileTarget && query.targetId === undefined) {
+      context.addIssue({
+        code: 'custom',
+        path: ['targetId'],
+        message: 'Cette cible exige un targetId UUID.',
+      });
+    }
+  });
+
+/** Query validée pour la liste de rattachements par cible. */
 export type ListDocumentLinksQuery = z.infer<
   typeof ListDocumentLinksQuerySchema
 >;

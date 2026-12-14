@@ -20,12 +20,43 @@
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../../database/database.module';
 import { CommonModule } from '../../common/common.module';
+import { AuthModule } from '../auth/auth.module.js';
+import { AppPartnersController } from './app-partners/app-partners.controller';
+import { AppPartnerProfileController } from './app-partners/app-partner-profile.controller';
+import { AppPartnerAppsController } from './app-partners/app-partner-apps.controller';
+import { AppPartnerIntegrationsController } from './app-partners/app-partner-integrations.controller';
+import { AppPartnerActivityController } from './app-partners/app-partner-activity.controller';
+import { PublicAppMarketplaceController } from './app-partners/public-app-marketplace.controller';
+import { AppPartnersRepository } from './app-partners/app-partners.repository';
+import { AppPartnersService } from './app-partners/app-partners.service';
+import { AppPartnerNotificationsService } from './app-partners/app-partner-notifications.service';
+import { ReviewAppListingUseCase } from './use-cases/review-app-listing.use-case';
+import { SubmitAppForReviewUseCase } from './use-cases/submit-app-for-review.use-case';
+import { AppPlatformAdminController } from './app-platform-admin.controller';
+import { AppPlatformAdminRepository } from './app-platform-admin.repository';
+import { AppPlatformAdminService } from './app-platform-admin.service';
 
 /** Module AppPlatform — providers/controllers à déclarer. */
 @Module({
-  imports: [DatabaseModule, CommonModule],
-  providers: [],
-  controllers: [],
+  imports: [DatabaseModule, CommonModule, AuthModule],
+  providers: [
+    AppPartnersRepository,
+    AppPartnersService,
+    AppPartnerNotificationsService,
+    ReviewAppListingUseCase,
+    SubmitAppForReviewUseCase,
+    AppPlatformAdminRepository,
+    AppPlatformAdminService,
+  ],
+  controllers: [
+    AppPartnersController,
+    AppPartnerProfileController,
+    AppPartnerAppsController,
+    AppPartnerIntegrationsController,
+    AppPartnerActivityController,
+    PublicAppMarketplaceController,
+    AppPlatformAdminController,
+  ],
   exports: [],
 })
 export class AppPlatformModule {}

@@ -1,33 +1,20 @@
 /**
- * Rôle : Page liste de `user_consents`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
+ * Rôle : Affiche les consentements du compte authentifié. Cette route
+ * est distincte de `/admin/consents`, qui concerne la gestion
+ * transversale des consentements par les administrateurs.
  *
  * Dépend de :
- *   - apps/web/features/auth/user-consents/columns.tsx
- *   - apps/web/features/auth/user-consents/api.ts
+ *   - `features/auth/consents/` (API et colonnes)
  *
- * Ressources DB touchées : user_consents
- *
- * À implémenter :
- *   - export default async function UserConsentsListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0002_identity
+ * Ressources DB touchées : `user_consents` (données de l'utilisateur courant)
  */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
-}) {
-  await searchParams;
+export default function MyUserConsentsPage() {
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">user-consents</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+    <main className="mx-auto max-w-5xl p-8">
+      <h1 className="text-2xl font-semibold">Mes consentements</h1>
+      <p className="text-muted-foreground mt-2 text-sm">
+        La consultation de l’historique de vos consentements sera disponible ici.
+      </p>
     </main>
   );
 }

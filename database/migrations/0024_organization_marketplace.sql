@@ -1,14 +1,15 @@
 -- =============================================================================
--- Migration 0024 : branding des organisations et rattachement compte ↔ tiers
--- Prérequis : 0001 à 0023 (organizations, users, business_parties, invitations, RLS)
+-- Migration 0024 : branding des organisations et marketplace publique
+-- Prérequis : 0001 à 0023 (organizations, catalog_items, RLS)
 -- Contenu :
 --   * identité visuelle des organisations (slug, logo, cover, site, contact,
 --     descriptions, thème JSONB, hero de connexion)
 --   * attributs marketplace (visibilité, mise en avant, ordre, publication)
 --   * enrichissement de `business_parties` (user_id, signup_source, invited_by)
 --   * extension de `invitations` (invitation_kind, role_id nullable)
---   * vue v_public_organizations (projection restreinte)
---   * policies RLS pour l'auto-lecture côté client/fournisseur
+--   * vue v_public_organizations (projection des organisations publiées)
+--   * vue v_public_catalog_items (projection publique du catalogue avec images et attributs)
+--   * policies RLS : auto-lecture client/fournisseur + lecture publique marketplace
 --   * trigger de publication automatique
 -- =============================================================================
 SET LOCAL search_path = public, extensions;
@@ -151,6 +152,88 @@ SELECT
 FROM organizations o
 WHERE o.is_marketplace_public
   AND o.closed_at IS NULL;
+
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- MARKETPLACE : vue publique du catalogue (images + attributs agrégés)
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Projection publique des articles actifs des organisations publiées.
+-- Agrège la galerie d'images et les valeurs d'attributs en JSON pour
+-- éviter les N+1 côté frontend.
+CREATE OR REPLACE VIEW v_public_catalog_items AS
+SELECT
+  ci.id,
+  ci.organization_id,
+  ci.kind,
+  ci.sku,
+  ci.name,
+  ci.slug,
+  ci.description,
+  ci.unit,
+  ci.unit_price,
+  ci.currency,
+  ci.image_url                                  AS primary_image_url,
+  ci.default_tax_rate_percent,
+  ci.metadata,
+  ci.tags,
+  ci.is_featured,
+  ci.view_count,
+  ci.stock_quantity,
+  ci.product_type_code,
+  ci.category_id,
+  pc.name                                       AS category_name,
+  pc.code                                       AS category_code,
+  pc.image_url                                  AS category_image_url,
+  COALESCE(
+    (SELECT jsonb_agg(
+              jsonb_build_object(
+                'url',       cii.url,
+                'altText',   cii.alt_text,
+                'position',  cii.position,
+                'isPrimary', cii.is_primary
+              ) ORDER BY cii.position
+            )
+       FROM catalog_item_images cii
+      WHERE cii.catalog_item_id = ci.id),
+    '[]'::jsonb
+  )                                             AS images,
+  COALESCE(
+    (SELECT jsonb_object_agg(pad.code, cia.value)
+       FROM catalog_item_attribute_values cia
+       JOIN product_attribute_definitions pad
+         ON pad.id = cia.attribute_definition_id
+      WHERE cia.catalog_item_id = ci.id),
+    '{}'::jsonb
+  )                                             AS attributes,
+  ci.created_at,
+  ci.updated_at
+FROM catalog_items ci
+  JOIN organizations o ON o.id = ci.organization_id
+  LEFT JOIN product_categories pc ON pc.id = ci.category_id
+WHERE ci.is_active
+  AND o.is_marketplace_public
+  AND o.closed_at IS NULL;
+
+GRANT SELECT ON v_public_catalog_items TO guc_app;
+
+COMMENT ON VIEW v_public_catalog_items IS
+  'Projection publique des articles actifs des organisations publiées sur la marketplace, avec images et attributs agrégés.';
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- MARKETPLACE : RLS publique en lecture sur catalog_items
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Permet la lecture anonyme des articles actifs des orgs publiées,
+-- indépendamment de la vue (défense en profondeur si un client lit
+-- directement la table).
+CREATE POLICY catalog_items_public_read ON catalog_items
+  FOR SELECT TO guc_app
+  USING (
+    is_active
+    AND organization_id IN (
+      SELECT id FROM organizations
+       WHERE is_marketplace_public AND closed_at IS NULL
+    )
+  );
 
 GRANT SELECT ON v_public_organizations TO guc_app;
 

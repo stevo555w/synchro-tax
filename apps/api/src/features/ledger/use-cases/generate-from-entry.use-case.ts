@@ -1,44 +1,85 @@
 /**
- * Rôle : Cas d'usage `generate-from-entry` de la feature ledger. Une transaction unique ; erreurs DB traduites ; audit de l'action. Expose execute(ctx, input) qui orchestre le dépôt + les services.
+ * Cas d'usage qui comptabilise une recette ou dépense Accounting dans Ledger.
  *
- * Dépend de :
- *   - apps/api/src/features/ledger/ledger.module.ts
+ * Il exige un utilisateur authentifié et un tenant courant, puis délègue
+ * l'opération atomique au repository des écritures de journal. Celui-ci
+ * verrouille l'écriture source, vérifie le plan, la période et les comptes,
+ * crée les lignes en partie double et marque la source comme comptabilisée.
+ * L'événement d'audit secondaire est demandé après la mutation; son
+ * repository le traite en best-effort et journalise tout échec.
  *
- * Ressources DB touchées : account_plans, ledger_accounts, accounting_category_accounts, journals, journal_entries, journal_lines
+ * Ce cas d'usage est le pont inter-feature : la feature Accounting fournit
+ * l'identifiant de son écriture et Ledger demeure propriétaire des écritures
+ * de journal et de leur intégrité transactionnelle.
  *
- * À implémenter :
- *   - async execute(ctx: TenantContext, input: Generate-from-entryInput): Promise<Generate-from-entryResult
+ * Dépendances :
+ *   - `JournalEntriesRepository` pour le posting tenant-scoped et l'audit;
+ *   - `RequestContext` pour le tenant, l'utilisateur et la corrélation;
+ *   - `AccountingEntriesRow` comme résultat du flux source.
  *
- * À respecter :
- *   - Idempotence si l'action peut être rejouée (création, transmission).
- *   - Ne jamais faire confiance à l'input client pour un identifiant.
- *   - Toute transition de statut valide state_transitions en base.
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Ressources modifiées indirectement : `accounting_entries`,
+ * `accounting_category_accounts`, `financial_accounts`, `journal_entries`,
+ * `journal_lines`, `audit_events`.
  */
-import { Injectable } from '@nestjs/common';
+import { Injectable, InternalServerErrorException } from '@nestjs/common';
 
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
+import type { AccountingEntriesRow } from '../../accounting/entries/accounting-entries.repository';
+import { JournalEntriesRepository } from '../journal-entries/journal-entries.repository';
+
+/**
+ * Paramètres minimaux requis pour comptabiliser une écriture Accounting.
+ */
 export interface GenerateFromEntryInput {
-  // TODO: champs d'entrée
+  /** UUID de l'écriture source brouillon à transférer vers le grand livre. */
+  accountingEntryId: string;
 }
 
-export interface GenerateFromEntryResult {
-  // TODO: champs de sortie
-}
-
-/** Cas d'usage `generate-from-entry` — transaction unique, audit. */
+/**
+ * Orchestre le transfert d'une écriture métier vers les écritures Ledger.
+ */
 @Injectable()
 export class GenerateFromEntryUseCase {
   /**
-   * Exécute le cas d'usage.
+   * @param journalEntries Repository contenant la transaction de comptabilisation.
+   */
+  constructor(private readonly journalEntries: JournalEntriesRepository) {}
+
+  /**
+   * Vérifie le contexte puis comptabilise la source et tente son audit.
    *
-   * @param _ctx Contexte tenant
-   * @param _input Données d'entrée validées
+   * @param ctx Contexte authentifié, tenant-scoped et corrélé.
+   * @param input Identifiant de l'écriture source.
+   * @returns Écriture Accounting actualisée avec son identifiant de journal.
+   * @throws InternalServerErrorException si le contexte ne contient pas
+   * l'utilisateur ou l'organisation requis.
+   * @throws NotFoundException ou ConflictException propagée si la source,
+   * son plan, son mapping, son compte ou sa période ne permet pas le posting.
    */
   async execute(
-    _ctx: unknown,
-    _input: GenerateFromEntryInput,
-  ): Promise<GenerateFromEntryResult> {
-    throw new Error('Not implemented: generate-from-entry');
+    ctx: RequestContext,
+    input: GenerateFromEntryInput,
+  ): Promise<AccountingEntriesRow> {
+    if (!ctx.userId || !ctx.organizationId) {
+      throw new InternalServerErrorException(
+        'GenerateFromEntryUseCase : userId et organizationId sont requis.',
+      );
+    }
+
+    const result = await this.journalEntries.postAccountingEntryToLedger(
+      ctx,
+      ctx.organizationId,
+      ctx.userId,
+      input.accountingEntryId,
+    );
+    await this.journalEntries.auditAccountingEntryPosted(
+      ctx,
+      ctx.organizationId,
+      ctx.userId,
+      ctx.correlationId,
+      result.id,
+      result.journalEntryId,
+    );
+    return result;
   }
 }

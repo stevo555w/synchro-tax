@@ -6,9 +6,19 @@ INSERT INTO users (id, full_name, email, email_verified_at, status) VALUES
   ('00000000-0000-0000-0000-0000000000c1', 'Rule Validator', 'validator@guc.test', now(), 'active'),
   ('00000000-0000-0000-0000-0000000000c2', 'Rule Author', 'author@guc.test', now(), 'active');
 
-INSERT INTO organizations (id, kind, legal_name, created_by) VALUES
-  ('00000000-0000-0000-0000-00000000000a', 'legal_entity', 'Org A', '00000000-0000-0000-0000-0000000000a1'),
-  ('00000000-0000-0000-0000-00000000000b', 'legal_entity', 'Org B', '00000000-0000-0000-0000-0000000000b1');
+INSERT INTO organizations (id, kind, legal_name, country_code, created_by) VALUES
+  ('00000000-0000-0000-0000-00000000000a', 'legal_entity', 'Org A', 'CM', '00000000-0000-0000-0000-0000000000a1'),
+  ('00000000-0000-0000-0000-00000000000b', 'legal_entity', 'Org B', 'CM', '00000000-0000-0000-0000-0000000000b1'),
+  ('00000000-0000-0000-0000-00000000000c', 'legal_entity', 'Org C', 'GA', '00000000-0000-0000-0000-0000000000c1');
+
+INSERT INTO organization_authorities (organization_id, authority_id, is_primary)
+SELECT organization_id, authority.id, true
+  FROM (VALUES
+    ('00000000-0000-0000-0000-00000000000a'::uuid, 'cm_dgi'),
+    ('00000000-0000-0000-0000-00000000000b'::uuid, 'cm_dgi'),
+    ('00000000-0000-0000-0000-00000000000c'::uuid, 'ga_dgi')
+  ) AS assignments(organization_id, authority_code)
+  JOIN tax_authorities authority ON authority.code = assignments.authority_code;
 
 INSERT INTO organization_memberships (id, organization_id, user_id) VALUES
   ('00000000-0000-0000-0000-0000000000e1', '00000000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-0000000000a1'),

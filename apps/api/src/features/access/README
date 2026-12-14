@@ -1,0 +1,468 @@
+
+# Module `access-control` — plan de réécriture
+
+Document vivant : cocher au fur et à mesure. Chaque case = un fichier à
+**réécrire** (stub → implémentation complète, pas de `throw new Error('Not implemented')`)
+ou à **créer** (si absent).
+
+---
+
+## ⚠️ Prérequis bloquants (à faire AVANT la vague 1)
+
+- [ ] **Supprimer `access-control.permissions.ts`** — la seed
+      `001_reference_data.sql` ne définit **AUCUN** code
+      `permission.*`, `role.*`, `role_permission.*`, `platform_role.*`.
+      Les seuls codes plateforme seedés sont `platform.manage_users`,
+      `platform.manage_references`, `platform.validate_rules`,
+      `platform.handle_support`, `platform.read_audit`,
+      `platform.manage_anomalies`, `platform.manage_integrations`,
+      `platform.review_apps` — aucun ne couvre la gestion des
+      permissions/rôles.
+
+  ```bash
+  rm apps/api/src/features/access-control/access-control.permissions.ts
+  ```
+
+- [ ] **Vérifier que la seed `001_reference_data.sql`** contient bien
+      (déjà présent, mais confirmer) :
+      - 36 permissions (`organization.*` × 28 + `platform.*` × 8)
+      - 9 rôles système (`org_owner`, `org_admin`, `accountant`, `preparer`,
+        `approver`, `viewer`, `platform_admin`, `rules_validator`,
+        `support_agent`)
+      - Les associations `role_permissions` pour chaque rôle système
+
+  Aucune action de code si la seed est complète. Sinon, corriger la seed
+  **avant** de générer les services.
+
+- [ ] **Ne PAS créer `access-control.tags.ts`** — les tags OpenAPI sont
+      déclarés **directement dans `apps/api/src/openapi.ts`** (tableau
+      `TAGS`), conformément au pattern `reference/*` récent.
+
+---
+
+## Dépendances cross-feature
+
+| Dépendance | Path | Statut | Raison |
+|---|---|---|---|
+| `DatabaseModule` | `database/database.module.ts` | ✅ `@Global()` | `Pool` + `TenantContextRunner` |
+| `CommonModule` | `common/common.module.ts` | ✅ `@Global()` | Guards, pipes, filtre |
+| `AuthModule` | `features/auth/auth.module.ts` | ✅ **à importer** | `platform_role_assignments.user_id` FK → `users.id` ; `AssignPlatformRoleUseCase` injecte `UsersRepository` |
+| `OrganizationsModule` | `features/organizations/organizations.module.ts` | ❌ **PAS d'import** | Cycle inversé : `organizations` importe `access-control` (via les FK `role_id`). Le FK `roles.organization_id` est **nullable** → les rôles système n'ont pas besoin d'`organizations` pour exister. |
+
+**Ce qui est exporté** (pour les features consommatrices) :
+
+| Export | Consommateur | Usage |
+|---|---|---|
+| `PermissionsRepository` | seed scripts, tests d'intégration | Vérification des codes présents en base |
+| `RolesRepository` | `OrganizationsModule` (`InviteMemberUseCase`, `CreateOrganizationUseCase`) | Résolution rôle → permissions |
+| `RolePermissionsRepository` | `OrganizationsModule`, `PermissionsGuard` (global) | Hydratation permissions d'un rôle |
+| `PlatformRoleAssignmentsRepository` | seed scripts, tests | Bootstrap des admins |
+| `PermissionsService`, `RolesService` | autres features | Lookups fréquents |
+| `ResolvePermissionsUseCase` | **`PermissionsGuard`** (global, dans `CommonModule`) | Hydratation `ctx.permissions` après login |
+| `AssignPlatformRoleUseCase` | seed scripts (bootstrap), futurs endpoints admin | Attribution `platform_role_assignments` |
+
+---
+
+## Ordre de génération (5 vagues — pas de Vague 0)
+
+Règle : une vague ne démarre que quand toutes les précédentes sont vertes
+(`pnpm --filter api typecheck` + `pnpm --filter api test -- access-control`).
+
+---
+
+### Vague 1 — DTOs (Zod + OpenAPI)
+
+Aucun test unitaire (les DTOs sont testés via les specs de controllers).
+Ordre alphabétique (aucune dépendance entre eux).
+
+- [ ] `permissions/permissions.dto.ts`
+  - `ListPermissionsQuerySchema` (filtre `scopeKind?`, `q?`, pagination keyset sur `code ASC`)
+  - `PermissionResponse` (code, scopeKind, description)
+  - `CreatePermissionSchema`, `UpdatePermissionSchema`
+
+- [ ] `roles/roles.dto.ts`
+  - `ListRolesQuerySchema` (filtres `scopeKind?`, `organizationId?`, `isSystem?`, `q?`, pagination keyset sur `created_at DESC, id DESC`)
+  - `RoleResponse` (id, code, label, scopeKind, organizationId, isSystem, createdAt)
+  - `RolePermissionsResponseDto` (réponse partagée du GET et du PUT des permissions)
+  - `CreateRoleSchema`, `UpdateRoleSchema`
+  - `SetRolePermissionsSchema` (body de `PUT /roles/:id/permissions` : `{ permissionCodes: string[] }`)
+
+- [ ] `grants/grants.dto.ts`
+  - `ListPlatformRoleAssignmentsQuerySchema` (filtres `userId?`, `roleId?`, `isActive?`, pagination)
+  - `PlatformRoleAssignmentResponse` (id, userId, roleId, reason, grantedBy, grantedAt, revokedAt, revokedBy)
+  - `CreatePlatformRoleAssignmentSchema` (`reason` min 5 chars, aligné sur CHECK `platform_role_assignments_reason_check`)
+  - `RevokePlatformRoleAssignmentSchema` (body : `{ reason: string }`, min 5 chars, journalisé dans `audit_events`)
+
+**Vérification** : `pnpm --filter api typecheck` → 0 erreur.
+
+---
+
+### Vague 2 — Repositories + specs (**4 specs manquants à créer**)
+
+Chaque repo + spec `.spec.ts` (mock `TenantContextRunner` via `vi.spyOn` sur
+`query`/`queryOne`/`execute` — pattern `reference`).
+
+- [ ] `permissions/permissions.repository.ts` + **`.spec.ts` (À CRÉER)**
+  - `findByCode(ctx, code)`
+  - `list(ctx, query)` — paginé keyset sur `code ASC`
+  - `listAll(ctx)` — utilisé par `PermissionsGuard` (pas de pagination)
+  - `create(ctx, input)`, `update(ctx, code, dto)`, `delete(ctx, code)`
+  - **Test anti-régression** : `SELECT DISTINCT code FROM permissions` doit couvrir les 36 codes de la seed
+
+- [ ] `roles/roles.repository.ts` + **`.spec.ts` (À CRÉER)**
+  - `findById(ctx, id)`, `findByCode(ctx, code, organizationId?)`
+  - `list(ctx, query)` — paginé keyset sur `created_at DESC, id DESC`
+  - `listSystem(ctx)` — `WHERE is_system = TRUE`
+  - `listCustom(ctx, organizationId)` — `WHERE organization_id = $1 AND is_system = FALSE`
+  - `create(ctx, input)`, `update(ctx, id, dto)`, `delete(ctx, id)`
+  - **Contrainte testée** : `is_system = TRUE` → `organization_id = NULL` (CHECK `roles_custom_needs_organization`)
+  - **Contrainte testée** : `scope_kind = 'platform'` → `organization_id = NULL` (CHECK `roles_platform_has_no_organization`)
+
+- [ ] `roles/role-permissions.repository.ts` + `.spec.ts`
+  - `listByRole(ctx, roleId)`
+  - `listByRoleIds(ctx, roleIds[])` — utilisé par `ResolvePermissionsUseCase` (bulk)
+  - `setPermissions(ctx, roleId, permissionCodes[])` — **DELETE + INSERT bulk transactionnel** (aucun `create`/`delete` unitaire exposé)
+  - `hasPermission(ctx, roleId, permissionCode)`
+
+- [ ] `grants/grants.repository.ts` + **`.spec.ts` (À CRÉER)**
+  - `findById(ctx, id)`, `findActiveByUser(ctx, userId)`
+  - `list(ctx, query)` — paginé keyset sur `granted_at DESC, id DESC`
+  - `create(ctx, input)`, `revoke(ctx, id, revokedBy, reason)`
+  - **Contrainte testée** : `reason` ≥ 5 chars (CHECK `platform_role_assignments_reason_check`)
+  - **Contrainte testée** : unicité `(user_id, role_id) WHERE revoked_at IS NULL` via index partiel `platform_role_assignments_active_key` → 409 si doublon actif
+
+**Vérification** :
+```bash
+pnpm --filter api typecheck
+pnpm --filter api test -- access-control
+```
+
+---
+
+### Vague 3 — Services + specs
+
+Mapping row → DTO, 404 si absent. **Aucun service `role_permissions` n'expose
+create/update/delete** — la gestion passe par `RolesService.setPermissions()`.
+
+- [ ] `permissions/permissions.service.ts` + `.spec.ts`
+  - `findByCode`, `list`, `listAll`, `create`, `update`, `delete`
+
+- [ ] `roles/roles.service.ts` + `.spec.ts`
+  - `findById`, `findByCode`, `list`, `listSystem`, `listCustom`, `listByRole`, `create`, `update`, `delete`, `setPermissions`
+
+- [ ] `grants/grants.service.ts` + `.spec.ts`
+  - `findById`, `list`, `create`, `revoke` (**pas de `delete`** — révocation = append-only via `revoked_at`)
+
+**Vérification** : `pnpm --filter api test -- access-control`.
+
+---
+
+### Vague 4 — Use-cases + specs
+
+- [ ] `use-cases/assign-platform-role.use-case.ts` + `.spec.ts` (existants — à réécrire complet)
+  - **Orchestre** : `UsersRepository.findById` (vérif user actif) + `RolesRepository.findById` (vérif `scope_kind = 'platform'`) + `PlatformRoleAssignmentsRepository.revoke` (si déjà actif) + `create` (nouvelle row)
+  - **Anti-doublon actif** : index unique partiel `platform_role_assignments_active_key` → SQLSTATE 23505 → 409 via filtre
+  - **Motif obligatoire** ≥ 5 chars (déjà validé par Zod)
+  - **Journalisation** : INSERT dans `audit_events` (action `platform_role.assigned`) — traçabilité obligatoire
+
+- [ ] `use-cases/resolve-permissions.use-case.ts` + `.spec.ts` (existants — à réécrire complet)
+  - **Source de vérité** : vue PostgreSQL `v_user_effective_permissions` — **PAS** une reconstruction applicative manuelle
+  - **Input** : `{ userId, organizationId?, periodFrom?, periodTo? }`
+  - **Output** : `Set<string>` (permission codes)
+  - **Utilisé par** : `PermissionsGuard` (global, `APP_GUARD` dans `CommonModule`) — performance critique, cache Redis optionnel
+  - **Fallback** : si `organizationId` non null et set vide → essayer `platform_role_assignments` (permissions plateforme) avant de retourner un set vide
+
+**Vérification** : `pnpm --filter api test -- use-cases`.
+
+---
+
+### Vague 5 — Controllers + specs
+
+Chaque controller + spec. **Aucun `@UseGuards` local sauf mention explicite.**
+`SessionGuard` global s'applique (`@Public()` **interdit** sur ce module —
+toutes les routes exigent une session).
+
+**Ordre des routes par contrôleur : statique AVANT dynamique.**
+
+- [ ] `permissions/permissions.controller.ts` + `.spec.ts`
+  - `GET    /v1/access/permissions` — liste paginée (`SessionGuard-only`)
+  - `GET    /v1/access/permissions/catalog` — liste complète `listAll`, sans pagination (`SessionGuard-only`)
+  - `GET    /v1/access/permissions/:code` — détail (`SessionGuard-only`)
+  - `POST   /v1/access/permissions` — `@UseGuards(PlatformRoleGuard)`
+  - `PATCH  /v1/access/permissions/:code` — `@UseGuards(PlatformRoleGuard)`
+  - `DELETE /v1/access/permissions/:code` — `@UseGuards(PlatformRoleGuard)` + `@HttpCode(204)`
+
+- [ ] `roles/roles.controller.ts` + `.spec.ts`
+  - `GET    /v1/access/roles` — liste paginée (`SessionGuard-only`)
+  - `GET    /v1/access/roles/system` — rôles système, sans pagination (`SessionGuard-only`) — **AVANT `:id`**
+  - `GET    /v1/access/roles/org/:organizationId` — rôles custom d'une org (`SessionGuard-only` + `OrganizationGuard`) — **AVANT `:id`**
+  - `GET    /v1/access/roles/:roleId/permissions` — liste des codes associés (`SessionGuard-only`) — **AVANT `:id`**
+  - `GET    /v1/access/roles/:id` — détail (`SessionGuard-only`)
+  - `POST   /v1/access/roles` — custom role, `PermissionsGuard` + `@RequirePermission('members.manage')`
+  - `PATCH  /v1/access/roles/:id` — custom role, `PermissionsGuard` + `@RequirePermission('members.manage')` + service vérifie `is_system = FALSE` (409 sinon)
+  - `DELETE /v1/access/roles/:id` — custom role, `PermissionsGuard` + `@RequirePermission('members.manage')` + `@HttpCode(204)` + service vérifie `is_system = FALSE` (409 sinon)
+  - `PUT    /v1/access/roles/:id/permissions` — bulk set, `PermissionsGuard` + `@RequirePermission('members.manage')` + service vérifie `is_system = FALSE` (409 sinon)
+
+- [ ] `grants/grants.controller.ts` + `.spec.ts`
+  - `GET    /v1/access/platform-roles` — liste paginée (`@UseGuards(PlatformRoleGuard)`)
+  - `GET    /v1/access/platform-roles/:id` — détail (`@UseGuards(PlatformRoleGuard)`)
+  - `POST   /v1/access/platform-roles` — crée une assignation (`@UseGuards(PlatformRoleGuard)`)
+  - `DELETE /v1/access/platform-roles/:id` — **révocation sémantique** (`@UseGuards(PlatformRoleGuard)` + `@HttpCode(200)` — retourne `PlatformRoleAssignmentResponse` avec `revokedAt` renseigné, **PAS 204** — append-only pour l'audit trail)
+
+**Ordre critique** : `system`, `org/:organizationId` et `:roleId/permissions` **AVANT** `:id` sur `RolesController`.
+
+**Vérification** : `pnpm --filter api test -- controller`.
+
+---
+
+### Vague 6 — Module d'agrégation
+
+- [ ] `access-control.module.ts` — régénéré complet
+
+```typescript
+@Module({
+  imports: [
+    DatabaseModule,   // @Global déjà
+    CommonModule,     // @Global déjà
+    AuthModule,       // ⚠️ AJOUT — pour UsersRepository (AssignPlatformRoleUseCase)
+  ],
+  controllers: [
+    PermissionsController,
+    RolesController,
+    PlatformRoleAssignmentsController,
+  ],
+  providers: [
+    // Repositories (4)
+    PermissionsRepository,
+    RolesRepository,
+    RolePermissionsRepository,
+    PlatformRoleAssignmentsRepository,
+    // Services (3)
+    PermissionsService,
+    RolesService,
+    PlatformRoleAssignmentsService,
+    // Use-cases (2)
+    AssignPlatformRoleUseCase,
+    ResolvePermissionsUseCase,
+  ],
+  exports: [
+    // Consommés par PermissionsGuard (global) + features voisines
+    PermissionsRepository,
+    RolesRepository,
+    RolePermissionsRepository,
+    PlatformRoleAssignmentsRepository,
+    PermissionsService,
+    RolesService,
+    ResolvePermissionsUseCase,
+    AssignPlatformRoleUseCase,
+    // ⚠️ NE PAS exporter ACCESS_CONTROL_PERMISSIONS — fichier supprimé
+  ],
+})
+export class AccessControlModule {}
+```
+
+**Vérification** :
+```bash
+pnpm --filter api dev
+# → Nest application successfully started
+# → /docs : /v1/access/* et /v1/access/platform-roles visibles
+```
+
+---
+
+## Fichiers NEW (à créer)
+
+| # | Fichier | Vague |
+|---|---|---|
+| 1 | `permissions/permissions.repository.spec.ts` | 2 |
+| 2 | `roles/roles.repository.spec.ts` | 2 |
+| 3 | `roles/role-permissions.repository.spec.ts` | 2 |
+| 4 | `grants/grants.repository.spec.ts` | 2 |
+| 5 | `README.md` (ce fichier) | — |
+
+## Fichiers DELETE (à supprimer)
+
+| # | Fichier | Raison |
+|---|---|---|
+| 1 | `access-control.permissions.ts` | La seed ne définit aucun code `permission.*` / `role.*` / `role_permission.*` / `platform_role.*` — écritures plateforme via `PlatformRoleGuard`, écritures custom via `members.manage` |
+
+## Fichiers UPDATE (existants — stub → implémentation)
+
+Tous les fichiers listés dans les Vagues 1 à 6 (30 présents + 4 repo specs).
+
+---
+
+## Vérifications globales après chaque vague
+
+```bash
+# 1. Typecheck
+pnpm --filter api typecheck
+
+# 2. Tests ciblés
+pnpm --filter api test -- access-control
+
+# 3. Au bout de Vague 5
+pnpm --filter api test -- --coverage
+# → couverture access-control ≥ 80%
+
+# 4. Au bout de Vague 6
+pnpm --filter api dev
+# → /docs : /v1/access/* et /v1/access/platform-roles visibles
+```
+
+---
+
+## Règles invariantes (rappel)
+
+1. **Zod = source de vérité runtime**. Les classes OpenAPI ne servent qu'à la doc.
+2. **Aucun stub dans le code livré**. Chaque case cochée = implémentation complète + spec.
+3. **`access-control.permissions.ts` SUPPRIMÉ** — aucune permission ad hoc hors seed.
+4. **`role_permissions` = mutation bulk uniquement** — pas de `POST /role-permissions` unitaire. La modification passe par `PUT /v1/access/roles/:id/permissions` (DELETE + INSERT transactionnel).
+5. **`platform_role_assignments` = revoke-only, pas delete** — une assignation révoquée reste en base (`revoked_at` renseigné). `DELETE` HTTP = révocation sémantique (`@HttpCode(200)` + row retournée, pas 204).
+6. **Rôles système immuables** — `is_system = TRUE` → aucun PATCH/DELETE possible (service vérifie et retourne 409, en plus du CHECK DB).
+7. **`ResolvePermissionsUseCase` lit `v_user_effective_permissions`** — source de vérité unique. Pas de reconstruction manuelle.
+8. **`@Public()` interdit sur ce module** — le catalogue de permissions est sensible (énumère la surface d'attaque).
+9. **JSDoc exhaustive** — chaque méthode publique documentée avec `@param`, `@returns`, `@throws`.
+10. **Audit obligatoire** — toute écriture (create/update/delete/revoke) doit INSERT dans `audit_events` (action `access.*`).
+
+---
+
+## Note sur les dépendances aval
+
+| Feature | Consommateur | Import |
+|---|---|---|
+| `auth` | `LoginUseCase` (hydrate `ctx.permissions`) | `ResolvePermissionsUseCase` |
+| `common` (`PermissionsGuard`) | Guard global (`APP_GUARD`) | `ResolvePermissionsUseCase` |
+| `organizations` | `CreateOrganizationUseCase` (assigne `org_owner`) | `RolesRepository.findByCode('org_owner')` + `AccessGrantsRepository` (dans `organizations`) |
+| `organizations` | `InviteMemberUseCase` (validation `roleId`) | `RolesRepository.findById` + `RolesService` |
+| `accounting` | `RecordEntryUseCase` (vérif `accounting.entry.create` → non, c'est `accounting.write`) | Indirect via `PermissionsGuard` |
+| Futur `platform/admin` | Boutons d'attribution de rôle plateforme | `AssignPlatformRoleUseCase` |
+
+**Conséquence** : `access-control` doit être **réécrit AVANT** les features qui
+l'importent (`accounting`, `invoicing`, `payments`, `tax`), mais **APRÈS** `auth`.
+
+---
+
+## Récap
+
+| Aspect | Décision |
+|---|---|
+| **`access-control.permissions.ts`** | ❌ **Supprimer** — la seed ne contient aucun code `permission.*` / `role.*` / `platform_role.*` |
+| **Nombre de fichiers à réécrire** | 30 présents + 4 repo.spec + 1 README = **35 fichiers** |
+| **Fichiers NEW** | 4 repo.spec + 1 README |
+| **Fichiers DELETE** | 1 (`access-control.permissions.ts`) |
+| **Vagues** | 5 (DTO → Repo → Service → Use-case → Controller+Module) |
+| **Dépendances obligatoires** | `DatabaseModule`, `CommonModule`, `AuthModule` |
+| **Ordre logique** | `reference → auth → access-control → organizations` |
+| **`role_permissions` HTTP** | `GET` seulement — mutation via `PUT /v1/access/roles/:id/permissions` |
+| **`platform_role_assignments` DELETE** | Révocation (`@HttpCode(200)` + row), pas hard delete |
+| **`@Public()` sur** | **AUCUN** |
+| **Écritures plateforme** | `PlatformRoleGuard` local (aucun `@RequirePermission`) |
+| **Écritures custom roles** | `PermissionsGuard` + `@RequirePermission('members.manage')` |
+| **Tags OpenAPI** | Déclarés dans `apps/api/src/openapi.ts` (pas de fichier `.tags.ts`) |
+```
+
+---
+
+## F. Addition `apps/api/src/openapi.ts`
+
+**Position** : insérer les 4 tags **après** le bloc `platform/organizations` et **avant** le bloc `organizations` (respecte l'ordre dépendanciel : `auth` → `access-control` → `organizations`).
+
+### Avant (extrait)
+
+```typescript
+  {
+    name: 'platform/organizations',
+    description:
+      'Administration plateforme des organisations — ... ',
+  },
+
+  // ── Organisations (org-scoped) ────────────────────────────────────
+  {
+    name: 'organizations',
+    // ...
+  },
+```
+
+### Après (avec l'ajout)
+
+```typescript
+  {
+    name: 'platform/organizations',
+    description:
+      'Administration plateforme des organisations — ... ',
+  },
+
+  // ── Access-control (permissions, rôles, admin plateforme) ─────────
+  {
+    name: 'access/permissions',
+    description:
+      'Catalogue des permissions atomiques — source de vérité du ' +
+      'système d’autorisation (`v_user_effective_permissions`). ' +
+      'Lecture `SessionGuard-only` (tout client authentifié peut lister ' +
+      'pour construire l’UI de gestion des rôles). Écriture ' +
+      '`PlatformRoleGuard` — ajout de nouvelles permissions piloté par ' +
+      'l’ajout de features (rare). Code format `^[a-z_]+\\.[a-z_]+$` ' +
+      '(ex. `organization.read`, `members.manage`). Ne jamais modifier ' +
+      'un code existant (casserait les rôles assignés) — créer un ' +
+      'nouveau code et déprécier l’ancien.',
+  },
+  {
+    name: 'access/roles',
+    description:
+      'Rôles d’organisation ou de plateforme. Deux types : système ' +
+      '(`is_system = TRUE`, `organization_id = NULL`, seedés par ' +
+      'migration — immuables) et custom (org-scoped, créés/modifiés ' +
+      'par les admins de l’organisation avec `members.manage`). ' +
+      'Lecture `SessionGuard-only` (tout authentifié peut lister pour ' +
+      'construire l’UI d’attribution). Écriture des custom via ' +
+      '`PermissionsGuard` (`members.manage`), écriture des rôles ' +
+      'système via `PlatformRoleGuard`. Un rôle système ne peut être ' +
+      'ni modifié ni supprimé (409). Le GET imbriqué des permissions ' +
+      'est documenté ici; leur seule mutation est le PUT bulk atomique ' +
+      'qui remplace l’ensemble des codes.',
+  },
+  {
+    name: 'access/platform-roles',
+    description:
+      'Attribution de rôles plateforme (`platform_role_assignments`) — ' +
+      'qui peut accéder aux outils admin plateforme ' +
+      '(`platform/users`, `platform/organizations`, ' +
+      '`PlatformRoleGuard`). Motif obligatoire (≥ 5 chars, journalisé ' +
+      'dans `audit_events`). Unicité `(user_id, role_id)` active via ' +
+      'index partiel `platform_role_assignments_active_key` — une ' +
+      'seconde assignation → 409 (révoquer l’ancienne d’abord). ' +
+      '`DELETE` = révocation sémantique (`@HttpCode(200)`, retourne la ' +
+      'row avec `revokedAt` renseigné — pas de hard delete, append-only ' +
+      'pour l’audit). Sensible : `PlatformRoleGuard`-only en lecture ' +
+      'ET écriture. Aucun droit métier n’en découle — uniquement les ' +
+      'outils plateforme.',
+  },
+
+  // ── Organisations (org-scoped) ────────────────────────────────────
+  {
+    name: 'organizations',
+    // ...
+  },
+```
+
+---
+
+## G. Récap final
+
+| Question | Réponse |
+|---|---|
+| **`access-control.permissions.ts` nécessaire ?** | ❌ **NON** — la seed ne contient aucun `permission.*`/`role.*`/`platform_role.*` (contrairement à ce qu'affirmait l'analyse précédente). Supprimer le fichier. |
+| **Fichiers manquants ?** | 4 × `*.repository.spec.ts` + 1 `README.md` (5 à créer) |
+| **Fichiers à supprimer ?** | 1 (`access-control.permissions.ts`) |
+| **Ordre logique (dépendances)** | `reference → auth → access-control → organizations → …` |
+| **Tags OpenAPI** | `access/permissions`, `access/roles`, `access/platform-roles` — **format `mot/mot` avec `/`** (pas de `mot-mot`) |
+| **Emplacement des tags** | Directement dans `apps/api/src/openapi.ts`, tableau `TAGS`, **après `platform/organizations` et avant `organizations`** |
+| **Fichier `.tags.ts` séparé ?** | ❌ **NON** — pattern `reference/*` récent : déclaration inline dans `openapi.ts` |
+| **Route `platform_role_assignments`** | `/v1/access/platform-roles` (cohérent avec tag `access/platform-roles`) |
+| **Écritures plateforme** | `PlatformRoleGuard` (aucun `@RequirePermission`) |
+| **Écritures custom roles** | `PermissionsGuard` + `@RequirePermission('members.manage')` |
+| **`@Public()` sur ce module** | **AUCUN** — toutes les routes exigent une session |
+| **`role_permissions` HTTP** | `GET` uniquement — mutation via `PUT /v1/access/roles/:id/permissions` |
+| **`platform_role_assignments` DELETE** | Révocation sémantique (`@HttpCode(200)` + row avec `revokedAt`, PAS 204) |
+| **Prochain module après `access-control`** | `accounting` (dépend de `organizations` + `access-control` pour `@RequirePermission('accounting.*')`) |

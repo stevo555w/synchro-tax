@@ -1,90 +1,169 @@
 /**
- * Rôle : Dépôt SQL de la table `import_rows` (feature treasury). Seul point d'accès à la table depuis l'API. Toutes les requêtes passent par TenantContextRunner pour que la RLS isole les données entre organisations. Colonnes protégées en écriture : id, organization_id, created_at, created_by, row_version. Retourne des rows typés (jamais de SELECT * non filtré).
+ * Rôle : accès SQL tenant-aware et pagination des propositions `import_rows`.
  *
- * Dépend de :
- *   - apps/api/src/database/sql-repository.ts
- *   - apps/api/src/database/tenant-context.ts
+ * Les lectures sont toujours filtrées par organisation; la liste vérifie
+ * d'abord l'appartenance du lot parent avant de retourner ses lignes.
  *
- * Ressources DB touchées : import_rows
+ * Pagination :
+ * - l'ordre est strictement croissant sur l'identifiant PostgreSQL `bigint`;
+ * - le curseur local ne contient que cet identifiant décimal validé;
+ * - le helper commun `common/pagination/cursor` encode `(created_at, id)` et
+ *   construit une clause descendante, incompatible avec cet ordre bigint
+ *   croissant; le curseur spécialisé ci-dessous conserve donc la sémantique
+ *   propre à cette table.
  *
- * À implémenter :
- *   - findById(ctx: TenantContext, id: string): Promise<ImportRowsRow | null>
- *   - list(ctx: TenantContext, limit = 50, cursor?: string): Promise<{rows: ImportRowsRow[], nextCursor: string | null}>
- *   - create(ctx: TenantContext, dto: CreateImportRowsDto): Promise<ImportRowsRow>
- *   - update(ctx: TenantContext, id: string, dto: UpdateImportRowsDto, rowVersion: number): Promise<ImportRowsRow>
- *   - delete(ctx: TenantContext, id: string): Promise<void>
+ * Les mutations des lignes ne sont pas exposées ici : le repository des lots
+ * les applique en transaction avec la création des mouvements Treasury.
  *
- * À respecter :
- *   - SELECT/INSERT/UPDATE/DELETE toujours paramétrés ($1, $2) — jamais d'interpolation.
- *   - Verrou optimiste : UPDATE ... WHERE id = $1 AND row_version = $2, échec → 409.
- *   - RLS appliquée par la base — set_config('app.organization_ids') fait par TenantContextRunner.
- *   - Pagination par curseur (clé composite created_at DESC, id) — pas OFFSET.
- *   - Mappe les codes SQLSTATE via pgErrorToHttp() — jamais de message PG brut remonté.
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Dépendances : `SqlRepository`, `TenantContextRunner`, `node:buffer`,
+ * `TreasuryContext` et les contrats de `import-rows.dto.ts`.
+ * Ressources DB : `import_rows`, `import_batches`.
+ * Migration fondatrice : `0017_treasury_ledger`.
  */
-import { Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Buffer } from 'node:buffer';
 
 import { SqlRepository } from '../../../database/sql-repository';
 import { TenantContextRunner } from '../../../database/tenant-context';
-import type { TenantContext } from '../../../database/tenant-context';
+import type { TreasuryContext } from '../treasury.types';
+import {
+  ImportRowIdSchema,
+  type ImportRowId,
+  type ImportRowResponseDto,
+  type ImportRowsListResultDto,
+  type ListImportRowsQuery,
+} from './import-rows.dto';
 
-/** Row typé de la table import_rows. */
-export interface ImportRowsRow {
-  id: string;
-  organization_id: string;
-  created_at: string;
-  updated_at: string;
-  row_version: number;
-  // TODO: colonnes métier
+/**
+ * Décode et valide un curseur contenant l'identifiant bigint de reprise.
+ *
+ * @param cursor Curseur base64url opaque retourné par une page précédente.
+ * @returns Identifiant bigint positif utilisable dans une clause SQL liée.
+ * @throws BadRequestException si le JSON ou l'identifiant bigint est invalide.
+ */
+function decodeCursor(cursor: string): ImportRowId {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+  } catch {
+    throw new BadRequestException('Curseur de lignes d’import invalide.');
+  }
+  if (typeof parsed === 'object' && parsed !== null && 'id' in parsed) {
+    const result = ImportRowIdSchema.safeParse(parsed.id);
+    if (result.success) return result.data;
+  }
+  throw new BadRequestException('Curseur de lignes d’import invalide.');
 }
 
 /**
- * Dépôt SQL de la table `import_rows`.
- * Les requêtes utilisent les helpers de SqlRepository et son runner RLS.
+ * Encode un identifiant bigint en curseur URL-safe pour l'ordre croissant.
+ *
+ * L'identifiant provient d'une ligne validée en base; il ne contient aucune
+ * donnée d'organisation ni donnée métier.
+ *
+ * @param id Identifiant bigint décimal de la dernière ligne retournée.
+ * @returns Curseur base64url opaque pour la page suivante.
+ */
+function encodeCursor(id: ImportRowId): string {
+  return Buffer.from(JSON.stringify({ id }), 'utf8').toString('base64url');
+}
+
+/**
+ * Repository en lecture seule des lignes et erreurs d'import.
  */
 @Injectable()
 export class ImportRowsRepository extends SqlRepository {
   /**
-   * Injecte le runner transactionnel partagé par le module base de données.
+   * Construit le dépôt des propositions de lignes.
    *
-   * @param runner Exécuteur utilisant le pool PostgreSQL Nest partagé
+   * @param runner Exécuteur SQL qui active le contexte tenant et la RLS.
    */
   constructor(runner: TenantContextRunner) {
     super(runner);
   }
 
   /**
-   * Cherche une ligne par identifiant.
+   * Recherche une ligne par bigint dans l'organisation active.
    *
-   * @param ctx Contexte tenant (RLS)
-   * @param id UUID de la ligne
-   * @returns La ligne trouvée, ou null
+   * @param ctx Contexte Treasury validé.
+   * @param id Identifiant bigint décimal sérialisé en chaîne.
+   * @returns La ligne trouvée, ou null si absente/hors organisation.
    */
   async findById(
-    ctx: TenantContext,
-    id: string,
-  ): Promise<ImportRowsRow | null> {
-    return this.queryOne<ImportRowsRow>(
+    ctx: TreasuryContext,
+    id: ImportRowId,
+  ): Promise<ImportRowResponseDto | null> {
+    return this.queryOne<ImportRowResponseDto>(
       ctx,
-      'SELECT * FROM import_rows WHERE id = $1',
-      [id],
+      `SELECT id::text AS id, organization_id AS "organizationId",
+              batch_id AS "batchId", row_number AS "rowNumber", status,
+              fingerprint, raw, error_code AS "errorCode",
+              error_detail AS "errorDetail", target_type AS "targetType",
+              target_id AS "targetId"
+         FROM import_rows
+        WHERE organization_id = $1 AND id = $2::bigint`,
+      [ctx.organizationId, id],
     );
   }
 
   /**
-   * Liste paginée.
+   * Liste les propositions d'un lot avec curseur bigint.
    *
-   * @param ctx Contexte tenant
-   * @param limit Nombre max (défaut 50, max 200)
+   * @param ctx Contexte Treasury validé.
+   * @param query Lot parent, filtres et pagination.
+   * @returns Les lignes de la page et un curseur de continuation éventuel.
+   * @throws NotFoundException si le lot n'existe pas dans l'organisation.
+   * @throws BadRequestException si le curseur ne contient pas un bigint valide.
    */
-  async list(ctx: TenantContext, limit = 50): Promise<ImportRowsRow[]> {
-    return this.query<ImportRowsRow>(
+  async list(
+    ctx: TreasuryContext,
+    query: ListImportRowsQuery,
+  ): Promise<ImportRowsListResultDto> {
+    const batch = await this.queryOne<{
+      /** UUID du lot retourné uniquement pour valider son existence tenant. */
+      id: string;
+    }>(
       ctx,
-      'SELECT * FROM import_rows ORDER BY created_at DESC, id DESC LIMIT $1',
-      [Math.min(Math.max(limit, 1), 200)],
+      `SELECT id FROM import_batches
+        WHERE organization_id = $1 AND id = $2`,
+      [ctx.organizationId, query.batchId],
     );
-  }
+    if (!batch) throw new NotFoundException('Lot d’import introuvable.');
 
-  // TODO: create/update/delete selon caps de la feature
+    const params: unknown[] = [ctx.organizationId, query.batchId];
+    const filters = ['organization_id = $1', 'batch_id = $2'];
+    if (query.status) {
+      params.push(query.status);
+      filters.push(`status = $${params.length}`);
+    }
+    if (query.cursor) {
+      params.push(decodeCursor(query.cursor));
+      filters.push(`id > $${params.length}::bigint`);
+    }
+    params.push(query.limit + 1);
+    const rows = await this.query<ImportRowResponseDto>(
+      ctx,
+      `SELECT id::text AS id, organization_id AS "organizationId",
+              batch_id AS "batchId", row_number AS "rowNumber", status,
+              fingerprint, raw, error_code AS "errorCode",
+              error_detail AS "errorDetail", target_type AS "targetType",
+              target_id AS "targetId"
+         FROM import_rows
+        WHERE ${filters.join(' AND ')}
+        ORDER BY id ASC
+        LIMIT $${params.length}`,
+      params,
+    );
+    const hasMore = rows.length > query.limit;
+    const page = hasMore ? rows.slice(0, query.limit) : rows;
+    return {
+      rows: page,
+      nextCursor:
+        hasMore && page.length ? encodeCursor(page[page.length - 1].id) : null,
+    };
+  }
 }

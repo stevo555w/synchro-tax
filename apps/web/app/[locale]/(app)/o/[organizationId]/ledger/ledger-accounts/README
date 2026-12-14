@@ -1,0 +1,1 @@
+Côté Organisation (/o/[organizationId]/ledger/ledger-accounts) : Retourne la liste fusionnée triée par number (WHERE plan_id = :orgPlanId AND (organization_id IS NULL OR organization_id = :orgId)), verrouille l'édition/suppression sur les lignes où organization_id === null, et autorise l'ajout de sous-comptes (ex. 411001 sous 411, 521001 sous 521).

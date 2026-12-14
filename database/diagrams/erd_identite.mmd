@@ -19,13 +19,28 @@ erDiagram
     uuid id PK
     uuid user_id FK
   }
+  organizations {
+    uuid id PK
+    char country_code FK
+    char base_currency FK
+    uuid created_by FK
+    uuid closed_by FK
+    uuid tax_authority_id FK
+    uuid tax_centre_id FK
+    uuid account_plan_id FK
+  }
   user_consents {
+    uuid id PK
+    uuid user_id FK
+  }
+  user_identity_providers {
     uuid id PK
     uuid user_id FK
   }
   user_sessions {
     uuid id PK
     uuid user_id FK
+    uuid organization_id FK
     uuid device_id FK
   }
   users {
@@ -45,8 +60,10 @@ erDiagram
   users ||--o{ mfa_factors : "user_id"
   users ||--o{ mfa_recovery_codes : "user_id"
   users ||--o{ user_consents : "user_id"
+  users ||--o{ user_identity_providers : "user_id"
   locales ||--o{ users : "locale"
   devices |o--o{ user_sessions : "device_id"
+  organizations |o--o{ user_sessions : "organization_id"
   users ||--o{ user_sessions : "user_id"
   countries ||--o{ ussd_sessions : "country_code"
   users |o--o{ ussd_sessions : "user_id"

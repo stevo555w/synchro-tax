@@ -17,17 +17,44 @@
  *
  * Migrations d'origine : 0017_treasury_ledger
  */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
+import { DemoTransactionsPage } from '@/components/treasury/demo-treasury';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
 export default async function ListPage({
+  params,
   searchParams,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ organizationId: string }>;
+  searchParams: Promise<{
+    search?: string | string[];
+    account?: string | string[];
+    match_status?: string | string[];
+    source?: string | string[];
+  }>;
 }) {
-  await searchParams;
+  const [{ organizationId }, query] = await Promise.all([params, searchParams]);
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    return (
+      <DemoTransactionsPage
+        organizationId={organizationId}
+        search={firstValue(query.search)}
+        accountId={firstValue(query.account) || 'all'}
+        matchStatus={firstValue(query.match_status) || 'all'}
+        source={firstValue(query.source) || 'all'}
+      />
+    );
+  }
+
   return (
     <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">account-transactions</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+      <h1 className="text-2xl font-semibold">Mouvements de comptes</h1>
+      <p className="text-muted-foreground text-sm">
+        Les mouvements réels seront chargés depuis le service de trésorerie.
+      </p>
     </main>
   );
+}
+
+function firstValue(value?: string | string[]): string {
+  return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
 }

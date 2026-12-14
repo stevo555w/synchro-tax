@@ -59,6 +59,12 @@
       "title": "Servicio temporalmente no disponible",
       "detail": "El servicio está momentáneamente no disponible (mantenimiento o sobrecarga). Reintente en unos instantes."
     },
+    "db": {
+      "unavailable": {
+        "title": "Base de datos inaccesible",
+        "detail": "La API no puede conectarse a Supabase. Es posible que la solicitud no se haya guardado. Compruebe la conexión a Internet y actualice la página antes de volver a intentarlo."
+      }
+    },
     "unknown-error": {
       "title": "Error inesperado",
       "detail": "Se produjo un error no identificado. El incidente ha sido registrado. Reintente, y si el problema persiste, contacte al soporte indicando la hora del error."
@@ -110,6 +116,334 @@
     "statement-timeout": {
       "title": "Consulta cancelada (tiempo agotado)",
       "detail": "La consulta superó el tiempo máximo de ejecución permitido en la base de datos. Reduzca el volumen tratado o contacte al soporte si la consulta debe completarse."
+    },
+    "auth": {
+      "contact_required": {
+        "title": "Se requiere un dato de contacto",
+        "detail": "Proporcione al menos una dirección de correo electrónico o un número de teléfono."
+      },
+      "password_login_unavailable": {
+        "title": "Inicio de sesión con contraseña no disponible",
+        "detail": "Esta cuenta utiliza un proveedor externo para iniciar sesión. Elija ese método."
+      },
+      "device_limit_reached": {
+        "title": "Límite de dispositivos alcanzado",
+        "detail": "Esta cuenta alcanzó el límite de dispositivos autorizados. Inicie sesión desde un dispositivo conocido y revoque uno para continuar."
+      },
+      "device_id_invalid": {
+        "title": "Identificador de dispositivo no válido",
+        "detail": "El identificador del dispositivo debe ser un UUID válido."
+      }
+    },
+    "validation": {
+      "invalid-field": {
+        "title": "Campo no válido",
+        "detail": "Revise el valor introducido."
+      },
+      "invalid_type": {
+        "title": "Tipo de valor no válido",
+        "detail": "Revise el tipo de valor esperado."
+      },
+      "invalid_format": {
+        "title": "Formato no válido",
+        "detail": "Revise el formato del valor introducido."
+      },
+      "invalid_value": {
+        "title": "Valor no válido",
+        "detail": "Seleccione un valor permitido."
+      },
+      "too_small": {
+        "title": "Valor demasiado pequeño",
+        "detail": "El valor introducido es inferior al mínimo permitido."
+      },
+      "too_big": {
+        "title": "Valor demasiado grande",
+        "detail": "El valor introducido supera el máximo permitido."
+      },
+      "unrecognized_keys": {
+        "title": "Campo no reconocido",
+        "detail": "Elimine los campos que no están permitidos."
+      },
+      "custom": {
+        "title": "Valor no válido",
+        "detail": "Revise los requisitos de entrada."
+      }
+    }
+  },
+  "emails": {
+    "auth": {
+      "common": {
+        "footerTagline": "Simplificar la fiscalidad para cada empresa de Camerún.",
+        "footerAutoNote": "Este correo se envió automáticamente; no responda a este mensaje.",
+        "footerRights": "Todos los derechos reservados.",
+        "aboutLabel": "Acerca de",
+        "contactLabel": "Contacto",
+        "termsLabel": "Condiciones de uso",
+        "privacyLabel": "Privacidad",
+        "legalLabel": "Aviso legal",
+        "helpLabel": "Visitar el centro de ayuda",
+        "supportNote": "¿Tiene alguna pregunta? Nuestro equipo está aquí para ayudarle.",
+        "detailsLabel": "Detalles",
+        "dateLabel": "Fecha",
+        "deviceLabel": "Dispositivo",
+        "ipLabel": "Dirección IP",
+        "locationLabel": "Ubicación",
+        "providerLabel": "Proveedor",
+        "unknownValue": "Desconocido",
+        "unknownDevice": "Dispositivo desconocido",
+        "unknownBrowser": "Navegador",
+        "unknownOs": "desconocido"
+      },
+      "sms": {
+        "verificationCode": "{appName}: su código de verificación es {code}. Vence en {minutes} min.",
+        "verificationCodeWithLink": "{appName}: código {code}, válido por {minutes} min. Verifique: {url}",
+        "passwordResetCode": "{appName}: su código para restablecer la contraseña es {code}. Vence en {minutes} min.",
+        "contactChangeCode": "{appName}: su código de confirmación es {code}. Vence en {minutes} min.",
+        "contactChangeCodeWithLink": "{appName}: código {code}, válido por {minutes} min. Confirme: {url}"
+      },
+      "templates": {
+        "verify-code": {
+          "subject": "Verifique su dirección de correo · GUC",
+          "preheader": "Su código GUC: {code} — vence en {minutes} minutos",
+          "badgeVerify": "Confirmación",
+          "title": "Verifique su dirección de correo",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Para confirmar su dirección de correo y activar su cuenta GUC, introduzca el código siguiente:",
+          "codeLabel": "Su código de verificación",
+          "expiresLabel": "Vence en {minutes} minutos",
+          "maxAttemptsLabel": "Máximo {count} intentos",
+          "orLabel": "o",
+          "linkCtaLabel": "Verificar mi cuenta",
+          "linkFallbackText": "¿No funciona el botón? Copie este enlace:",
+          "disclaimerTitle": "¿No ha solicitado esto?",
+          "disclaimerBody": "Puede ignorar este correo. Nunca comparta este código. GUC nunca le pedirá su código por teléfono ni por correo."
+        },
+        "password-reset-code": {
+          "subject": "Restablezca su contraseña · GUC",
+          "preheader": "Su código de restablecimiento GUC: {code} — vence en {minutes} minutos",
+          "title": "Restablecimiento de contraseña",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Ha solicitado restablecer la contraseña de su cuenta GUC. Introduzca el código siguiente para continuar.",
+          "codeLabel": "Su código de restablecimiento",
+          "expiresLabel": "Vence en {minutes} minutos",
+          "maxAttemptsLabel": "Máximo {count} intentos",
+          "orLabel": "o",
+          "linkCtaLabel": "Restablecer mi contraseña",
+          "linkFallbackText": "¿No funciona el botón? Copie este enlace:",
+          "disclaimerTitle": "¿No ha solicitado esto?",
+          "disclaimerBody": "Puede ignorar este correo. Su contraseña no cambiará."
+        },
+        "password-reset-success": {
+          "subject": "Se restableció su contraseña · GUC",
+          "preheader": "Se ha cambiado la contraseña de su cuenta GUC.",
+          "badgeSuccess": "Cambio confirmado",
+          "title": "Contraseña restablecida",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "La contraseña de su cuenta GUC se restableció correctamente. Por seguridad, se cerraron todas las demás sesiones activas.",
+          "disclaimerTitle": "¿No ha realizado este cambio?",
+          "disclaimerBody": "Es posible que su cuenta esté comprometida. Restablezca su contraseña inmediatamente y contacte con soporte.",
+          "ctaLabel": "Iniciar sesión",
+          "supportNote": "Si necesita ayuda, contacte con nuestro equipo de soporte."
+        },
+        "welcome": {
+          "subject": "¡Le damos la bienvenida a GUC, {firstName}!",
+          "preheader": "Su espacio GUC está listo. Empiece a gestionar sus obligaciones.",
+          "badgeWelcome": "Bienvenido/a",
+          "title": "¡Bienvenido/a, {firstName}! 👋",
+          "bodyLine1": "Nos alegra darle la bienvenida a GUC, la plataforma que simplifica la gestión fiscal de las empresas de Camerún.",
+          "step1": "Complete el perfil de su empresa (NIU, RCCM)",
+          "step2": "Añada sus primeros clientes y proveedores",
+          "step3": "Configure sus obligaciones fiscales y sociales",
+          "step4": "Consulte sus declaraciones y pagos en tiempo real",
+          "ctaLabel": "Ir a mi panel de control",
+          "supportNote": "Nuestro equipo está aquí para ayudarle a dar sus primeros pasos."
+        },
+        "oauth-provider-linked": {
+          "subject": "Se vinculó el acceso de {provider} a su cuenta GUC",
+          "preheader": "Se añadió un nuevo método de acceso a su cuenta.",
+          "badgeLinked": "Acceso vinculado",
+          "title": "Acceso de {provider} vinculado",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Se vinculó {provider} a su cuenta GUC. Ahora puede utilizarlo para iniciar sesión.",
+          "disclaimerTitle": "¿No ha realizado este cambio?",
+          "disclaimerBody": "Proteja su cuenta inmediatamente y, si es necesario, desvincule este proveedor de acceso.",
+          "ctaLabel": "Gestionar mis métodos de acceso",
+          "supportNote": "Contacte con soporte si necesita ayuda."
+        },
+        "oauth-provider-unlinked": {
+          "subject": "Se retiró el acceso de {provider} de su cuenta GUC",
+          "preheader": "Se eliminó un proveedor de acceso de su cuenta.",
+          "badgeUnlinked": "Acceso retirado",
+          "title": "Acceso de {provider} retirado",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Se retiró {provider} de su cuenta GUC. Ya no podrá utilizarlo para iniciar sesión.",
+          "disclaimerTitle": "¿No ha realizado este cambio?",
+          "disclaimerBody": "Revise inmediatamente la seguridad de su cuenta y contacte con nuestro equipo de soporte.",
+          "ctaLabel": "Revisar la configuración de seguridad",
+          "supportNote": "Contacte con soporte si necesita ayuda."
+        },
+        "login-new-device": {
+          "subject": "Nuevo acceso detectado en su cuenta GUC",
+          "preheader": "Se detectó un acceso desde un dispositivo nuevo.",
+          "badgeNewDevice": "Nuevo acceso",
+          "title": "Nuevo acceso detectado",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Se detectó un nuevo acceso a su cuenta GUC desde un dispositivo que no reconocemos. Si ha sido usted, no es necesario hacer nada.",
+          "sessionsLabel": "Sesiones activas",
+          "activeSessions": "{count} sesiones activas",
+          "disclaimerTitle": "¿No ha realizado este acceso?",
+          "disclaimerBody": "Es posible que su contraseña esté comprometida. Cámbiela inmediatamente y cierre todas las sesiones activas.",
+          "ctaLabel": "Proteger mi cuenta",
+          "supportNote": "Contacte inmediatamente con soporte si sospecha que alguien ha accedido a su cuenta."
+        },
+        "account-locked": {
+          "subject": "Su cuenta GUC está bloqueada temporalmente",
+          "preheader": "Se produjeron varios intentos fallidos de inicio de sesión.",
+          "badgeLocked": "Cuenta bloqueada",
+          "title": "Cuenta bloqueada temporalmente",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Por su seguridad, su cuenta GUC se bloqueó temporalmente tras varios intentos de inicio de sesión fallidos.",
+          "maxAttemptsLabel": "Intentos fallidos",
+          "maxAttempts": "{count} intentos",
+          "unlockTimeLabel": "Desbloqueo automático",
+          "disclaimerTitle": "¿Qué debo hacer?",
+          "disclaimerBody": "Espere hasta la hora de desbloqueo indicada arriba o restablezca su contraseña ahora. Si cree que alguien intenta acceder a su cuenta, contacte con soporte.",
+          "ctaLabel": "Restablecer mi contraseña",
+          "supportNote": "Contacte con soporte si no reconoce estos intentos."
+        },
+        "password-changed": {
+          "subject": "Contraseña cambiada · GUC",
+          "preheader": "Se ha cambiado la contraseña de su cuenta GUC.",
+          "badgeChanged": "Cambio confirmado",
+          "title": "Contraseña cambiada",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "La contraseña de su cuenta GUC se cambió correctamente. Por seguridad, se cerraron todas las demás sesiones activas.",
+          "sessionsRevokedLabel": "Sesiones cerradas",
+          "sessionsRevoked": "{count} sesiones",
+          "disclaimerTitle": "¿No ha realizado este cambio?",
+          "disclaimerBody": "Es posible que su cuenta esté comprometida. Restablezca inmediatamente su contraseña y contacte con soporte.",
+          "ctaLabel": "Revisar mis sesiones",
+          "supportNote": "Contacte inmediatamente con soporte si sospecha que alguien ha accedido a su cuenta."
+        },
+        "mfa-enabled": {
+          "subject": "Autenticación de dos factores activada · GUC",
+          "preheader": "Su cuenta ahora cuenta con una capa adicional de protección.",
+          "badgeMfaEnabled": "2FA activada",
+          "title": "Autenticación de dos factores activada",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Se activó la autenticación de dos factores en su cuenta GUC. Ahora sus accesos están protegidos por un código adicional además de su contraseña.",
+          "methodLabel": "Método",
+          "method": "Aplicación de autenticación (TOTP)",
+          "disclaimerTitle": "Sus códigos de recuperación",
+          "disclaimerBody": "Guarde sus códigos de recuperación en un lugar seguro. Le permitirán acceder a su cuenta si pierde el teléfono.",
+          "ctaLabel": "Ver mi configuración de seguridad",
+          "supportNote": "Contacte con soporte si no activó esta protección."
+        },
+        "mfa-disabled": {
+          "subject": "Autenticación de dos factores desactivada · GUC",
+          "preheader": "Se desactivó una capa adicional de protección de su cuenta.",
+          "badgeMfaDisabled": "2FA desactivada",
+          "title": "Autenticación de dos factores desactivada",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Se DESACTIVÓ la autenticación de dos factores en su cuenta GUC. Ahora su cuenta solo está protegida por su contraseña.",
+          "disclaimerTitle": "¿No ha realizado este cambio?",
+          "disclaimerBody": "Es posible que su cuenta esté comprometida. Reactive inmediatamente la autenticación de dos factores y cambie su contraseña.",
+          "ctaLabel": "Reactivar la autenticación de dos factores",
+          "supportNote": "Contacte inmediatamente con soporte si sospecha que alguien ha accedido a su cuenta."
+        },
+        "email-change-notify": {
+          "subject": "Cambio de dirección de correo en curso · GUC",
+          "preheader": "Hay una solicitud en curso para cambiar su dirección de correo.",
+          "badgeChangeNotice": "Cambio en curso",
+          "title": "Se está cambiando su dirección de correo",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Se solicitó cambiar la dirección de correo de su cuenta GUC. Se envió un código de verificación a la nueva dirección para confirmar el cambio.",
+          "oldValueLabel": "Dirección anterior",
+          "newValueLabel": "Dirección nueva",
+          "expiresLabel": "El enlace de cancelación vence en 24 horas",
+          "disclaimerTitle": "¿Ha sido usted?",
+          "disclaimerBody": "No es necesario hacer nada. Cuando se introduzca el código desde la nueva dirección, su cuenta la utilizará para todas las comunicaciones.",
+          "ctaLabel": "Cancelar el cambio"
+        },
+        "email-change-verify": {
+          "subject": "Confirme su nueva dirección de correo · GUC",
+          "preheader": "Código: {code} — vence en {minutes} minutos",
+          "badgeVerify": "Verificación necesaria",
+          "title": "Confirme su nueva dirección de correo",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Ha solicitado utilizar esta dirección como nuevo correo de su cuenta GUC. Introduzca el código siguiente para confirmar el cambio:",
+          "codeLabel": "Su código de verificación",
+          "expiresLabel": "Vence en {minutes} minutos",
+          "maxAttemptsLabel": "Máximo {count} intentos",
+          "orLabel": "o",
+          "linkCtaLabel": "Confirmar la nueva dirección",
+          "linkFallbackText": "¿No funciona el botón? Copie este enlace:",
+          "disclaimerTitle": "¿No ha solicitado esto?",
+          "disclaimerBody": "Ignore este correo. Su dirección actual no cambiará y la solicitud se cancelará automáticamente."
+        },
+        "phone-change-notify": {
+          "subject": "Cambio de número de teléfono en curso · GUC",
+          "preheader": "Hay una solicitud en curso para cambiar su número de teléfono.",
+          "badgeChangeNotice": "Cambio en curso",
+          "title": "Se está cambiando su número de teléfono",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Se solicitó cambiar el número de teléfono de su cuenta GUC. Se envió un código de verificación al nuevo número para confirmar el cambio.",
+          "oldValueLabel": "Número anterior",
+          "newValueLabel": "Número nuevo",
+          "expiresLabel": "El enlace de cancelación vence en 24 horas",
+          "disclaimerTitle": "¿Ha sido usted?",
+          "disclaimerBody": "No es necesario hacer nada. Cuando se introduzca el código desde su nuevo número, su cuenta lo utilizará para los mensajes de seguridad.",
+          "ctaLabel": "Cancelar el cambio"
+        },
+        "phone-change-verify": {
+          "subject": "Confirme su nuevo número de teléfono · GUC",
+          "preheader": "Su código de confirmación vence en {minutes} minutos.",
+          "badgeVerify": "Verificación necesaria",
+          "title": "Confirme su nuevo número de teléfono",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "Ha solicitado utilizar este número como nuevo teléfono de su cuenta GUC. Introduzca el código siguiente para confirmar el cambio:",
+          "codeLabel": "Su código de verificación",
+          "expiresLabel": "Vence en {minutes} minutos",
+          "maxAttemptsLabel": "Máximo {count} intentos",
+          "orLabel": "o",
+          "linkCtaLabel": "Confirmar el nuevo número",
+          "linkFallbackText": "¿No funciona el botón? Copie este enlace:",
+          "disclaimerTitle": "¿No ha solicitado esto?",
+          "disclaimerBody": "Ignore este correo. Su número actual no cambiará y la solicitud se cancelará automáticamente."
+        },
+        "email-change-confirmed": {
+          "subject": "Se cambió su correo electrónico · GUC",
+          "preheader": "Se confirmó el cambio de su correo electrónico.",
+          "badgeConfirmed": "Cambio confirmado",
+          "title": "Se cambió su correo electrónico",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "La dirección de correo electrónico de su cuenta GUC se cambió correctamente.",
+          "detailsLabel": "Detalles del cambio",
+          "dateLabel": "Fecha",
+          "oldValueLabel": "Correo anterior",
+          "newValueLabel": "Correo nuevo",
+          "sessionsRevokedLabel": "Sesiones cerradas",
+          "disclaimerTitle": "¿No realizó este cambio?",
+          "disclaimerBody": "Es posible que su cuenta esté comprometida. Contacte inmediatamente con soporte.",
+          "ctaLabel": "Contactar con soporte"
+        },
+        "phone-change-confirmed": {
+          "subject": "Se cambió su número de teléfono · GUC",
+          "preheader": "Se confirmó el cambio de su número de teléfono.",
+          "badgeConfirmed": "Cambio confirmado",
+          "title": "Se cambió su número de teléfono",
+          "greeting": "Hola, {firstName}:",
+          "bodyLine1": "El número de teléfono de su cuenta GUC se cambió correctamente.",
+          "detailsLabel": "Detalles del cambio",
+          "dateLabel": "Fecha",
+          "oldValueLabel": "Número anterior",
+          "newValueLabel": "Número nuevo",
+          "sessionsRevokedLabel": "Sesiones cerradas",
+          "disclaimerTitle": "¿No realizó este cambio?",
+          "disclaimerBody": "Es posible que su cuenta esté comprometida. Contacte inmediatamente con soporte.",
+          "ctaLabel": "Contactar con soporte"
+        }
+      }
     }
   }
 }

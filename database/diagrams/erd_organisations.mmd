@@ -57,6 +57,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -108,6 +109,7 @@ erDiagram
   users ||--o{ organization_memberships : "user_id"
   account_plans |o--o{ organizations : "account_plan_id"
   currencies ||--o{ organizations : "base_currency"
+  users |o--o{ organizations : "closed_by"
   countries ||--o{ organizations : "country_code"
   users ||--o{ organizations : "created_by"
   tax_authorities |o--o{ organizations : "tax_authority_id"

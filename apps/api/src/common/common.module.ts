@@ -49,7 +49,6 @@ import { ConfigModule } from '@nestjs/config';
 
 // ── Modules transverses ────────────────────────────────────────────────
 import { RedisModule } from './redis/redis.module';
-import { CryptoModule } from './crypto/crypto.module';
 
 // ── Filtre global ──────────────────────────────────────────────────────
 import { ProblemDetailsFilter } from './filters/problem-details.filter';
@@ -63,6 +62,8 @@ import { TokenBucketService } from './rate-limit/token-bucket.service';
 import { SessionGuard } from './guards/session.guard';
 import { OrganizationGuard } from './guards/organization.guard';
 import { PermissionsGuard } from './guards/permissions.guard';
+import { PlatformRoleGuard } from './guards/platform-role.guard';
+import { AppTokenGuard } from './guards/app-token.guard';
 
 // ── Interceptors globaux ───────────────────────────────────────────────
 import { CorrelationIdInterceptor } from './interceptors/correlation-id.interceptor';
@@ -74,7 +75,9 @@ import { AuditInterceptor } from './interceptors/audit.interceptor';
 // ── Controllers transverses ────────────────────────────────────────────
 import { HealthController } from './health/health.controller';
 import { MetricsController } from './metrics/metrics.controller';
-
+import { LlmModule } from './llm/llm.module';
+import { SECRET_RESOLVER } from './secrets/secret-resolver.js';
+import { SecretVaultService } from './secrets/secret-vault.service.js';
 /**
  * Module global des providers transverses.
  *
@@ -90,6 +93,8 @@ import { MetricsController } from './metrics/metrics.controller';
  *   - `TokenBucketService`  : token-bucket Redis atomique (alimenté par
  *                             `RateLimitInterceptor`, accessible aux
  *                             use-cases programmatiques)
+ *   - `SecretVaultService`  : stockage/résolution/suppression des secrets
+ *                             référencés par les features
  *
  * (Indirectement accessibles via `@Global()`) :
  *   - `DatabaseModule` : `Pool`, `TenantContextRunner`
@@ -101,14 +106,11 @@ import { MetricsController } from './metrics/metrics.controller';
     // ConfigService — requis par ProblemDetailsFilter, I18nService,
     // HealthController, MetricsController, RedisModule.
     ConfigModule,
-    // AES-256-GCM + HKDF — utilisé par mfa-factors (Phase 3) et
-    // integration_connections / webhook_subscriptions (Phase 4).
-    // Doit être AVANT DatabaseModule pour que le service soit prêt au
-    // boot des repos qui l'injectent (ordre déclaratif, pas critique).
-    CryptoModule,
     // REDIS_CLIENT + RedisService — @Global(), requis par
     // TokenBucketService (via RedisService.getClient()).
     RedisModule,
+
+    LlmModule,
   ],
   controllers: [
     // ── Sondes de santé ──────────────────────────────────────────────
@@ -133,6 +135,10 @@ import { MetricsController } from './metrics/metrics.controller';
 
     /** Token-bucket Redis atomique (alimenté par RateLimitInterceptor). */
     TokenBucketService,
+
+    /** Coffre partagé par les intégrations, MFA et autres features. */
+    SecretVaultService,
+    { provide: SECRET_RESOLVER, useExisting: SecretVaultService },
 
     // ══════════════════════════════════════════════════════════════════
     // FILTRE GLOBAL RFC 9457
@@ -219,7 +225,7 @@ import { MetricsController } from './metrics/metrics.controller';
     //    import { UseGuards } from '@nestjs/common';
     //    import { AppTokenGuard } from '@/common/guards/app-token.guard';
     //
-    //    @Controller('v1/app/invoices')
+    //    @Controller('app/invoices')
     //    @UseGuards(AppTokenGuard)   // ← local, pas APP_GUARD
     //    export class AppInvoiceController {}
     //    ```
@@ -245,6 +251,7 @@ import { MetricsController } from './metrics/metrics.controller';
     //    → **Recommandation** : marquer les controllers `/v1/app/*`
     //      avec `@Public()` pour que SessionGuard/OrganizationGuard
     //      soient bypassés, puis appliquer AppTokenGuard localement.
+    AppTokenGuard,
 
     // ── PlatformRoleGuard (NON GLOBAL — voir alertes ci-dessous) ──────
     // ⚠️⚠️⚠️ NE JAMAIS enregistrer via `APP_GUARD` ⚠️⚠️⚠️
@@ -262,7 +269,7 @@ import { MetricsController } from './metrics/metrics.controller';
     //    import { UseGuards } from '@nestjs/common';
     //    import { PlatformRoleGuard } from '@/common/guards/platform-role.guard';
     //
-    //    @Controller('v1/platform/users')
+    //    @Controller('platform/users')
     //    @UseGuards(PlatformRoleGuard)   // ← local
     //    export class PlatformUsersController {}
     //    ```
@@ -270,6 +277,7 @@ import { MetricsController } from './metrics/metrics.controller';
     // ⚠️ Ne PAS marquer ces controllers avec `@Public()` : SessionGuard
     //    DOIT s'exécuter pour charger `ctx.userId` (requis par
     //    PlatformRoleGuard pour la lookup `platform_role_assignments`).
+    PlatformRoleGuard,
 
     // ══════════════════════════════════════════════════════════════════
     // INTERCEPTORS GLOBAUX (ordre d'exécution strict)
@@ -299,8 +307,8 @@ import { MetricsController } from './metrics/metrics.controller';
 
     // ── 3. RateLimitInterceptor ───────────────────────────────────────
     /**
-     * Applique le token-bucket (`api_rate_limit_policies`) aux apps
-     * tierces. Skip si `ctx.rateLimitPolicy === null` (routes user).
+     * Applique les policies DB aux apps tierces et un bucket Redis partagé
+     * aux utilisateurs authentifiés. Ignore les requêtes sans identité.
      *
      * ⚠️ **Après Logging, AVANT Idempotency** : un 429 ne doit PAS
      * réserver une clé d'idempotence — sinon un client bloqué par
@@ -347,6 +355,22 @@ import { MetricsController } from './metrics/metrics.controller';
 
     /** Token-bucket — utile aux use-cases programmatiques (`rate-limit`). */
     TokenBucketService,
+
+    /** Resolver commun pour toutes les références `secret_reference`. */
+    SecretVaultService,
+    SECRET_RESOLVER,
+
+    /* Ré-export du MODULE (pas du provider) — règle NestJS.
+     *
+     * ⚠️ `LlmService` appartient à `LlmModule` (importé ci-dessus).
+     *    Nest refuse d'exporter un provider qui n'est pas dans les
+     *    `providers` du module courant (`UnknownExportException`).
+     *
+     *    En ré-exportant `LlmModule`, tous ses exports
+     *    (`LlmService`) deviennent disponibles pour les consommateurs
+     *    de `CommonModule` — et via `@Global()`, partout dans l'app.
+     */
+    LlmModule,
   ],
 })
 export class CommonModule {}

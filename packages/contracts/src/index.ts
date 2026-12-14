@@ -1,10 +1,3 @@
-/**
- * Rôle : Export des types générés par openapi-typescript.
- */
-// index — squelette de module TS.
-// Voir le rôle ci-dessus pour les fonctions à implémenter.
-
-/** Stub : à remplacer par l'implémentation réelle. */
-export function notImplemented(): never {
-  throw new Error('Not implemented: index');
-}
+// packages/contracts/src/index.ts
+export type { components, paths, operations } from './api.js';
+export * from './resources.js';

@@ -35,6 +35,7 @@
     // ── Émission ────────────────────────────────────────────────────────────
     "declaration": true,
     "declarationMap": true,
+    "noEmit": true,
     "sourceMap": true,
     "skipLibCheck": true
   },

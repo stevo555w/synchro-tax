@@ -1,31 +1,55 @@
-/**
- * Rôle : Module NestJS de la feature invoicing. Importe DatabaseModule, CommonModule et expose les providers/controllers de toutes les tables de la feature. N'exporte que ce qui est réellement consommé par un autre module.
- *
- * Dépend de :
- *   - apps/api/src/features/invoicing/invoicing.permissions.ts
- *   - apps/api/src/database/database.module.ts
- *   - apps/api/src/common/common.module.ts
- *
- * Ressources DB touchées : invoices, invoice_lines, invoice_payments, invoice_deliveries, customer_advances, advance_applications, credit_note_applications
- *
- * À implémenter :
- *   - @Module({...}) export class InvoicingModule
- *
- * À respecter :
- *   - N'exporter que ce qui est consommé par un autre module.
- *   - Feature module importé par AppModule (via AppModule.imports).
- *
- * Migrations d'origine : 0006_invoicing, 0008_payments_links, 0018_commerce_payroll, 0019_channels_security
- */
 import { Module } from '@nestjs/common';
-import { DatabaseModule } from '../../database/database.module';
 import { CommonModule } from '../../common/common.module';
+import { DatabaseModule } from '../../database/database.module';
+import { AdvanceApplicationsController } from './advance-applications/advance-applications.controller';
+import { AdvanceApplicationsRepository } from './advance-applications/advance-applications.repository';
+import { AdvanceApplicationsService } from './advance-applications/advance-applications.service';
+import { CreditNoteApplicationsController } from './credit-note-applications/credit-note-applications.controller';
+import { CreditNoteApplicationsRepository } from './credit-note-applications/credit-note-applications.repository';
+import { CreditNoteApplicationsService } from './credit-note-applications/credit-note-applications.service';
+import { CustomerAdvancesController } from './customer-advances/customer-advances.controller';
+import { CustomerAdvancesRepository } from './customer-advances/customer-advances.repository';
+import { CustomerAdvancesService } from './customer-advances/customer-advances.service';
+import { InvoiceDeliveriesController } from './invoice-deliveries/invoice-deliveries.controller';
+import { InvoiceDeliveriesRepository } from './invoice-deliveries/invoice-deliveries.repository';
+import { InvoiceDeliveriesService } from './invoice-deliveries/invoice-deliveries.service';
+import { InvoiceLinesController } from './invoice-lines/invoice-lines.controller';
+import { InvoiceLinesRepository } from './invoice-lines/invoice-lines.repository';
+import { InvoiceLinesService } from './invoice-lines/invoice-lines.service';
+import { InvoicePaymentsController } from './invoice-payments/invoice-payments.controller';
+import { InvoicePaymentsRepository } from './invoice-payments/invoice-payments.repository';
+import { InvoicePaymentsService } from './invoice-payments/invoice-payments.service';
+import { InvoicesController } from './invoices/invoices.controller';
+import { InvoicesRepository } from './invoices/invoices.repository';
+import { InvoicesService } from './invoices/invoices.service';
 
-/** Module Invoicing — providers/controllers à déclarer. */
+/** Expose uniquement les lectures protégées des ressources de facturation. */
 @Module({
   imports: [DatabaseModule, CommonModule],
-  providers: [],
-  controllers: [],
-  exports: [],
+  controllers: [
+    AdvanceApplicationsController,
+    CreditNoteApplicationsController,
+    CustomerAdvancesController,
+    InvoiceDeliveriesController,
+    InvoiceLinesController,
+    InvoicePaymentsController,
+    InvoicesController,
+  ],
+  providers: [
+    AdvanceApplicationsRepository,
+    AdvanceApplicationsService,
+    CreditNoteApplicationsRepository,
+    CreditNoteApplicationsService,
+    CustomerAdvancesRepository,
+    CustomerAdvancesService,
+    InvoiceDeliveriesRepository,
+    InvoiceDeliveriesService,
+    InvoiceLinesRepository,
+    InvoiceLinesService,
+    InvoicePaymentsRepository,
+    InvoicePaymentsService,
+    InvoicesRepository,
+    InvoicesService,
+  ],
 })
 export class InvoicingModule {}

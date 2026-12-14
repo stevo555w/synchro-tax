@@ -4,7 +4,7 @@
  * Rôle : Parcours UI du cas d'usage `generate-obligations`.
  *
  * Dépend de :
- *   - apps/web/features/tax/api/api.ts
+ *   - apps/web/features/tax/api/index.ts
  *
  * Ressources DB touchées : tax_regimes, organization_regime_assignments, tax_obligation_types, tax_rule_sets, tax_rules, tax_rule_test_cases, organization_obligations, tax_calculations, tax_calculation_entries
  *

@@ -1,35 +1,20 @@
-/**
- * Rôle : Page détail de `data_requests`. Affiche la ligne, son historique (audit_timeline) et les actions autorisées selon les permissions.
- *
- * Dépend de :
- *   - apps/web/features/compliance/data-requests/api.ts
- *   - apps/web/components/common/audit-timeline.tsx
- *
- * Ressources DB touchées : data_requests
- *
- * À implémenter :
- *   - export default async function DataRequestsDetailPage({ params })
- *
- * À respecter :
- *   - Vérifier côté serveur que l'utilisateur a bien accès à cette ressource.
- *   - Afficher Not Found si la ressource n'existe pas OU n'est pas accessible (ne jamais révéler l'existence).
- *
- * Migrations d'origine : 0019_channels_security
- */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
-export default async function DetailPage({
-  params,
-}: {
-  params: Promise<{ locale: string; organizationId?: string; id: string }>;
-}) {
-  const { id } = await params;
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+
+export default function DataRequestDetailPage() {
   return (
-    <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
-    </main>
+    <PageContainer as="main" size="default">
+      <PageHeader
+        eyebrow="Compte · Confidentialité"
+        title="Détail de demande indisponible"
+        description="La route de lecture backend ne fournit pas encore un contexte utilisateur fiable pour ce dossier."
+      />
+      <p
+        role="status"
+        className="text-muted-foreground mt-5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm"
+      >
+        Aucun détail fictif n’est affiché.
+      </p>
+    </PageContainer>
   );
 }

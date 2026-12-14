@@ -1,203 +1,130 @@
-> Rôle : ADR services FastAPI : justifier chaque service (frontière, contrat, sécurité).
+# ADR 0002 — Services FastAPI internes
 
-# Adr 0002 Fastapi Services
+**Statut : accepté**
 
-# Rôle des 4 services FastAPI du GUC
+## Contexte
 
-Chaque service a une **frontière métier justifiée** (ADR 0002). Ce sont des **services purs, sans état, sans accès direct à la base** — NestJS reste l'unique écrivain.
+NestJS est l'unique propriétaire de la persistance métier, de l'autorisation
+et des transactions multi-tables. Certaines opérations justifient un runtime
+Python indépendant : calcul de formules fiscales contrôlées, OCR et parsing de
+fichiers, rapprochement probabiliste, génération de documents et exports.
 
----
+Les services ne reçoivent que les données nécessaires à une opération. Ils
+n'ouvrent pas de connexion PostgreSQL, n'appliquent pas de droits métier et ne
+choisissent pas les décisions qui requièrent une validation utilisateur. Les
+contrats HTTP restent internes à chaque service; ils ne sont pas un OpenAPI
+partagé avec les contrats publics NestJS de `packages/contracts`.
 
-## 1. `tax-engine` — Moteur de calcul fiscal
+Le schéma de référence est `database/migrations` (voir
+[`database/docs/09-deploiement-supabase.md`](../../database/docs/09-deploiement-supabase.md)).
+Les fichiers sous `infrastructure/supabase/migrations` sont exportés depuis ce
+dossier.
 
-| Aspect                   | Détail                                                                                                                                                                                                                                                                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Rôle**                 | Évaluer les **formules fiscales structurées** stockées dans `tax_rules.formula` (JSON) sur des entrées fournies par NestJS, et retourner le montant calculé + l'explication pas à pas + la version de règle utilisée.                                                                                                                |
-| **Ce qu'il fait**        | • Parse une formule JSON (opérations, taux, seuils, conditions)<br>• Applique la formule aux entrées<br>• Génère une explication lisible (étape par étape) pour l'audit<br>• Valide une règle contre ses `tax_rule_test_cases`<br>• Retourne `result_amount`, `explanation`, `rule_version`                                          |
-| **Ce qu'il ne fait pas** | • Aucune lecture/écriture DB<br>• Aucune décision sur "officiel ou non" (`is_official` est fixé par NestJS après validation)<br>• Aucune persistance : NestJS écrit `tax_calculations` avec le résultat reçu                                                                                                                         |
-| **Pourquoi séparé**      | • **Reproductibilité** : même règle + mêmes entrées = même résultat (testable isolément)<br>• **Pure function** : peut tourner sans DB, dans un sandbox<br>• **Testabilité** : on teste les formules contre les `tax_rule_test_cases` sans DB<br>• **Sécurité** : isole l'exécution de formules JSON (pas de risque d'injection SQL) |
-| **Routes**               | `POST /v1/calculate`, `POST /v1/run-test-cases`, `GET /health`                                                                                                                                                                                                                                                                       |
-| **Appelé par**           | `apps/api/src/features/tax/use-cases/calculate.use-case.ts` et `publish-rule-set.use-case.ts`                                                                                                                                                                                                                                        |
+## Décision
 
-**Entrée typique** :
+Maintenir quatre services FastAPI avec des frontières séparées et des
+responsabilités limitées :
 
-```json
-{
-  "rule": { "formula": { "type": "percent_of_base", "rate": "0.1925" } },
-  "inputs": { "base_amount": "32100000", "period": "2025-02" },
-  "rule_version": 3
-}
-```
+| Service                 | Verbe              | Contrat métier et tables de référence                                                                                                        | Port |
+| ----------------------- | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- | ---: |
+| `tax-engine`            | Calculer et tester | `tax_rule_sets.version`; formules JSON `tax_rules`; jeux `inputs`/`expected` de `tax_rule_test_cases`; résultat destiné à `tax_calculations` | 8001 |
+| `document-intelligence` | Extraire           | Propositions d'import et extraction de justificatifs; `documents`, `import_batches`, `import_rows` restent gérés par NestJS                  | 8002 |
+| `reconciliation`        | Proposer           | `account_transactions` signées et `accounting_entries` positives; suggestions de rapprochement et groupes de doublons                        | 8003 |
+| `pdf-renderer`          | Rendre et exporter | Champs déjà enregistrés de `invoices`, `invoice_lines`, `payment_receipts`, `declaration_cases` et `tax_calculations`; PDF, XLSX et CSV      | 8004 |
 
-**Sortie typique** :
+### 1. `tax-engine`
 
-```json
-{
-  "result_amount": "6179250",
-  "explanation": [
-    { "step": "base_amount", "value": "32100000" },
-    { "step": "apply_rate(0.1925)", "value": "6179250" }
-  ],
-  "rule_version": 3
-}
-```
+Le moteur exécute une grammaire de formules JSON autorisées et renvoie le
+montant, la devise/version de règle utile et une explication structurée. Les
+formules ne sont jamais interprétées comme du code. `tax_rule_sets` porte le
+`code` et le `version`; `tax_rules` ne possède pas de version propre. Les
+contrats de calcul et de validation de cas de test sont décrits dans
+[`apps/services/tax-engine/README.md`](../../apps/services/tax-engine/README.md).
 
----
+Le moteur n'accède pas à `tax_rules` ni à `tax_rule_test_cases`, ne publie pas
+un jeu de règles et ne fixe pas `tax_calculations.is_official` ou
+`is_demonstration`. NestJS vérifie le contexte métier puis persiste le résultat,
+l'explication et les entrées dans `tax_calculations`; les montants sont
+stockés en `numeric(18,2)`.
 
-## 2. `document-intelligence` — Lecture de documents et d'imports
+### 2. `document-intelligence`
 
-| Aspect                   | Détail                                                                                                                                                                                                                                                                                                                                              |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Rôle**                 | **Extraire** des données depuis des fichiers (PDF, images, CSV, XLSX) : OCR de justificatifs, parsing de relevés bancaires, propositions de lignes normalisées avec empreinte de dédoublonnage.                                                                                                                                                     |
-| **Ce qu'il fait**        | • **OCR** de reçus/factures scannés (justificatifs)<br>• **Parse** de relevés CSV/XLSX/PDF (dépenses, recettes)<br>• Détecte le **format** (colonnes, devise, date)<br>• Propose des **lignes normalisées** (`date`, `montant`, `libellé`, `sens`)<br>• Calcule une **empreinte** pour le dédoublonnage<br>• Retourne les **propositions** à NestJS |
-| **Ce qu'il ne fait pas** | • Aucune écriture en base<br>• N'accepte pas de créer les `account_transactions` : c'est NestJS qui persiste dans `import_batches` + `import_rows` après validation utilisateur<br>• Aucune décision de mapping comptable (catégorie, tiers)                                                                                                        |
-| **Pourquoi séparé**      | • **Dépendances lourdes** : Tesseract, pdfplumber, openpyxl, pandas → pénalisant pour NestJS<br>• **Traitement asynchrone** : les OCR peuvent prendre plusieurs secondes<br>• **Scalabilité** : workers GPU potentiels indépendants<br>• **Isolation mémoire** : éviter qu'un PDF malformé ne crashe l'API                                          |
-| **Routes**               | `POST /v1/parse-statement`, `POST /v1/extract-receipt`, `GET /health`                                                                                                                                                                                                                                                                               |
-| **Appelé par**           | `apps/api/src/features/treasury/use-cases/import-statement.use-case.ts` et `features/documents/use-cases/upload-document.use-case.ts`                                                                                                                                                                                                               |
+Le service extrait du texte de justificatifs et propose des lignes depuis les
+relevés CSV, XLSX ou PDF. Une empreinte aide le dédoublonnage mais ne constitue
+pas une décision de rejet. Les formats scannés ou ambigus sont signalés plutôt
+que complétés par supposition. Les limites de taille, pages et lignes figurent
+dans [`apps/services/document-intelligence/README.md`](../../apps/services/document-intelligence/README.md).
 
-**Entrée typique** : fichier uploadé + `{ kind: 'bank_statement', currency: 'XAF' }`
+NestJS reste seul responsable d'écrire les imports et mouvements après
+validation humaine. Le service ne crée ni `import_batches`, ni `import_rows`,
+ni `account_transactions`, et ne choisit pas de catégorie ou de tiers.
 
-**Sortie typique** :
+**Exception de compatibilité documentée :** des routes historiques de scan et
+d'horodatage RFC 3161 sont encore consommées par NestJS. Elles utilisent
+Redis/ARQ, Supabase Storage, ClamAV et un fournisseur TSA, sans accès
+PostgreSQL ni écriture de tables métier. Elles ne sont pas strictement
+stateless; leur migration vers les adaptateurs NestJS reste une évolution
+distincte. Les routes de parsing/extraction demeurent sans état.
 
-```json
-{
-  "detected_format": "csv",
-  "columns": ["date", "libelle", "debit", "credit"],
-  "proposals": [
-    {
-      "date": "2025-01-12",
-      "label": "SARL PHARMACIE",
-      "amount": "25000",
-      "direction": "in",
-      "fingerprint": "sha256:..."
-    },
-    {
-      "date": "2025-01-15",
-      "label": "MTN MOMO",
-      "amount": "15000",
-      "direction": "out",
-      "fingerprint": "sha256:..."
-    }
-  ],
-  "warnings": ["Ambiguïté de date sur 2 lignes"]
-}
-```
+### 3. `reconciliation`
 
----
+Pour `account_transactions`, le signe de `amount` détermine le sens : positif
+pour `income`, négatif pour `expense`. `accounting_entries.amount` est
+strictement positif. Une suggestion n'est éligible que si la devise et le
+montant absolu correspondent, si l'écriture est validée et si son `kind`
+correspond au signe. Les autres candidats restent explicitement inéligibles.
 
-## 3. `reconciliation` — Rapprochement et détection de doublons
+La détection de doublons compare montants, dates, libellés, tiers et sens selon
+le contrat borné du service. Le service ne met jamais à jour
+`account_transactions.accounting_entry_id` ou `match_status`; NestJS et
+l'utilisateur décident et persistent. Les pondérations, limites et raisons
+exposées sont détaillées dans
+[`apps/services/reconciliation/README.md`](../../apps/services/reconciliation/README.md).
 
-| Aspect                   | Détail                                                                                                                                                                                                                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Rôle**                 | **Proposer** le rapprochement entre `account_transactions` (mouvements bancaires importés) et `accounting_entries` (écritures comptables), + **détecter les doublons** avec un score explicable.                                                                                      |
-| **Ce qu'il fait**        | • Score de rapprochement par (montant, date ±tolérance, libellé, direction)<br>• Retourne une liste ordonnée de **paires candidates** avec score<br>• Détection de doublons dans `accounting_entries` (même montant + date + tiers)<br>• Explique le score (raisons de la similarité) |
-| **Ce qu'il ne fait pas** | • **Lecture seule** : aucune écriture DB, même pas une mise à jour de `match_status`<br>• Le client NestJS applique la décision (l'utilisateur valide le rapprochement)<br>• Aucun accès direct aux tables — reçoit les données en entrée via API                                     |
-| **Pourquoi séparé**      | • **Algorithme non trivial** : fuzzy matching, similarité de texte (Levenshtein), scoring → itérable sans toucher à NestJS<br>• **Testable** : on peut rejouer les matchs contre un corpus connu<br>• **Lecture seule** : garantit qu'il ne peut jamais corrompre la base             |
-| **Routes**               | `POST /v1/match`, `POST /v1/duplicates`, `GET /health`                                                                                                                                                                                                                                |
-| **Appelé par**           | `apps/api/src/features/treasury/use-cases/match-transactions.use-case.ts` et `features/accounting/use-cases/detect-duplicates.use-case.ts`                                                                                                                                            |
+### 4. `pdf-renderer`
 
-**Entrée typique** :
+Le renderer prend des données déjà autorisées et déjà calculées, puis produit
+des factures, devis, avoirs, reçus et synthèses de déclaration avec des
+templates internes. Les totaux et taxes transmis sont formatés sans être
+recalculés. Le service ne choisit aucun numéro métier, statut fiscal ou
+confirmation de paiement.
 
-```json
-{
-  "transactions": [{ "id": "t1", "amount": "25000", "date": "2025-01-12", "label": "PHARMACIE" }],
-  "entries": [{ "id": "e1", "amount": "25000", "date": "2025-01-12", "label": "SARL PHARMACIE" }],
-  "tolerance": { "amount_percent": 1, "days": 2 }
-}
-```
+Les exports tabulaires prennent des lignes et colonnes bornées et produisent
+PDF, XLSX ou CSV. Les modèles, la neutralisation des formules de tableur, les
+langues `fr`, `en`, `es`, `pt`, `ar` et le support RTL sont détaillés dans
+[`apps/services/pdf-renderer/README.md`](../../apps/services/pdf-renderer/README.md).
+Les templates, polices et styles sont internes; aucun HTML, asset ou URL
+arbitraire n'est accepté.
 
-**Sortie typique** :
+## Sécurité et exploitation
 
-```json
-{
-  "matches": [
-    {
-      "transaction_id": "t1",
-      "entry_id": "e1",
-      "score": 0.94,
-      "reasons": ["exact_amount", "same_day", "label_similar_0.87"]
-    }
-  ],
-  "duplicates": [
-    {
-      "entry_a": "e1",
-      "entry_b": "e9",
-      "score": 0.98,
-      "reasons": ["exact_amount", "same_day", "same_party"]
-    }
-  ]
-}
-```
+- Toute route métier requiert un HMAC avec `SERVICE_HMAC_SECRET` (minimum 32
+  caractères) et une fenêtre anti-rejeu. Les sondes `GET /health` sont
+  publiques. Le format exact, la clé d'idempotence et les limites sont
+  spécifiés dans le README du service concerné.
+- Les secrets et payloads ne sont pas journalisés par les contrats de service.
+- Les images Docker exécutent les processus sous un UID non-root.
+- Les routes de traitement bornent le corps et le travail avant d'allouer ou de
+  produire des sorties volumineuses. Les appels invalides échouent explicitement.
+- Aucun contrat privé FastAPI ne doit être ajouté au package de contrats publics
+  NestJS. L'accès HTTP à la documentation OpenAPI est une décision par service;
+  il n'est pas nécessaire pour partager les modèles de requête/réponse internes.
+- La propagation de correlation ID n'est pas commune à tous les services; elle
+  existe dans le callback du flux historique de scan de
+  `document-intelligence`.
 
----
+## État d'intégration et conséquences
 
-## 4. `pdf-renderer` — Génération de documents PDF
+Les URL et contrôles de santé des quatre services sont configurés côté NestJS.
+Cette décision et cette livraison complètent les services Python, pas les
+clients métier NestJS : `calculate` et `match-transactions` restent à intégrer,
+et le renderer n'a pas encore de client NestJS. Les routes historiques de scan
+et TSA de `document-intelligence` sont les seules retenues pour compatibilité
+avec les consommateurs existants. Cette intégration se fera séparément; elle
+ne change pas le rôle de NestJS comme unique écrivain.
 
-| Aspect                   | Détail                                                                                                                                                                                                                                                               |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Rôle**                 | Produire des **PDF prêts à intégrer** : factures, devis, avoirs, reçus, récapitulatifs de déclaration, **multilingues** (fr, en, es, pt, ar avec support RTL).                                                                                                       |
-| **Ce qu'il fait**        | • Rend un **template HTML/LaTeX** avec les données fournies<br>• Génère un **PDF binaire** (WeasyPrint ou Puppeteer)<br>• Supporte **5 langues** + RTL arabe<br>• Signe éventuellement (QR code, hash, mention)<br>• Retourne le fichier binaire ou un stream        |
-| **Ce qu'il ne fait pas** | • Aucune écriture DB<br>• NestJS stocke le PDF dans Supabase Storage (bucket privé) et crée une ligne `documents`<br>• Aucun numéro de facture attribué ici — c'est déjà dans l'entrée                                                                               |
-| **Pourquoi séparé**      | • **Dépendances lourdes** : Chromium, polices (Noto Arabic, etc.), WeasyPrint<br>• **CPU/mémoire importante** : rendu parallèle maîtrisé<br>• **Versionnement** des templates sans toucher NestJS<br>• **Testable** : on peut vérifier le texte extrait du PDF rendu |
-| **Routes**               | `POST /v1/render/invoice`, `POST /v1/render/receipt`, `GET /health`                                                                                                                                                                                                  |
-| **Appelé par**           | `apps/api/src/features/invoicing/use-cases/issue-invoice.use-case.ts`, `features/payments/use-cases/issue-receipt.use-case.ts`, `features/declarations/use-cases/prepare-declaration.use-case.ts`                                                                    |
-
-**Entrée typique** :
-
-```json
-{
-  "locale": "fr",
-  "template": "invoice-v3",
-  "invoice": { "number": "FAC-2025-0042", "date": "2025-02-14", "total": "6179250",
-               "currency": "XAF", "party": { "name": "SARL PHARMACIE", "ni"u": "M0518..." },
-               "lines": [...] }
-}
-```
-
-**Sortie typique** : `Content-Type: application/pdf`, corps binaire + header `X-SHA256`.
-
----
-
-## 5. Règles communes aux 4 services
-
-| Règle                                                 | Pourquoi                                                                              |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| **Stateless**                                         | Aucune session persistée ; chaque requête est autonome                                |
-| **Pas d'accès DB direct**                             | NestJS reste l'unique écrivain ; évite les courses et les incohérences de transaction |
-| **HMAC signé entre services**                         | Le header `X-Signature` est vérifié à chaque appel (clé `SERVICE_HMAC_SECRET`)        |
-| **Correlation-ID propagé**                            | Traçabilité bout-en-bout dans `integration_exchanges` (via NestJS)                    |
-| **Contrat OpenAPI partagé**                           | Alignés sur `packages/contracts`                                                      |
-| **Logs sans PII ni secret**                           | Conformité RGPD + audit                                                               |
-| **Refus de démarrer** si `SERVICE_HMAC_SECRET` absent | Sécurité par défaut                                                                   |
-| **Docker non-root**                                   | Défense en profondeur                                                                 |
-
----
-
-## 6. Ce qu'il ne faut **pas** mettre dans FastAPI
-
-| Cas                             | Où le mettre                            |
-| ------------------------------- | --------------------------------------- |
-| Lecture/écriture métier (CRUD)  | **NestJS**                              |
-| Autorisation, RBAC              | **NestJS** (guards)                     |
-| Transactions multi-tables       | **NestJS** (une transaction PostgreSQL) |
-| Webhooks entrants               | **NestJS** (contrôleurs dédiés)         |
-| Calculs triviaux (< 50 ms)      | **NestJS** (pas d'appel réseau)         |
-| Intégration prestataire directe | **NestJS** (`integration-adapter.ts`)   |
-| Appels DGI, MTN, Orange         | **NestJS** (adaptateurs existants)      |
-
-Ajouter un service FastAPI doit être justifié par un ADR (`docs/architecture/adr-000X-<nom-service>.md`).
-
----
-
-## 7. Résumé exécutif
-
-| Service                 | Verbe        | Justification                                                            |
-| ----------------------- | ------------ | ------------------------------------------------------------------------ |
-| `tax-engine`            | **calculer** | Pure function, formule versionnée, testable contre `tax_rule_test_cases` |
-| `document-intelligence` | **extraire** | OCR + parsing lourd (Tesseract, pdfplumber), asynchrone                  |
-| `reconciliation`        | **proposer** | Fuzzy matching + scoring, lecture seule, itérable                        |
-| `pdf-renderer`          | **rendre**   | Chromium/WeasyPrint, polices multilingues, templates versionnés          |
-
-Tous les autres besoins métier (comptabilité, factures, déclarations, paiements, organisations) restent **dans NestJS**.
-
-> À compléter.
+La séparation implique quatre images et contrats à vérifier. Chaque service
+dispose de son README, de tests de contrat, de lint/type-check et d'une image
+non-root. Toute nouvelle frontière FastAPI doit être justifiée par un ADR et
+ne doit pas dupliquer une opération métier triviale ou une intégration
+prestataire qui appartient à NestJS.

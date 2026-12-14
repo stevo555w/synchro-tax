@@ -111,5 +111,3 @@ DROP FUNCTION IF EXISTS app_access_token_guard() CASCADE;
 DROP FUNCTION IF EXISTS app_installation_history() CASCADE;
 DROP FUNCTION IF EXISTS app_installation_guard() CASCADE;
 DROP FUNCTION IF EXISTS app_version_guard() CASCADE;
-DELETE FROM state_transitions WHERE entity = 'app_installation';
-DELETE FROM state_transitions WHERE entity = 'app_listing';

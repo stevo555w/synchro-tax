@@ -59,6 +59,12 @@
       "title": "Service temporairement indisponible",
       "detail": "Le service est momentanément indisponible (maintenance ou surcharge). Réessayez dans quelques instants."
     },
+    "db": {
+      "unavailable": {
+        "title": "Base de données inaccessible",
+        "detail": "L’API n’arrive pas à joindre Supabase. Votre demande n’a peut-être pas été enregistrée. Vérifiez la connexion Internet, actualisez la page avant de réessayer et communiquez la référence de l’erreur au support si le problème persiste."
+      }
+    },
     "unknown-error": {
       "title": "Erreur inattendue",
       "detail": "Une erreur non identifiée s'est produite. L'incident a été enregistré. Réessayez, et si le problème persiste, contactez le support en précisant l'heure de l'erreur."
@@ -110,6 +116,514 @@
     "statement-timeout": {
       "title": "Requête annulée (délai dépassé)",
       "detail": "La requête a dépassé le temps d'exécution maximal autorisé sur la base de données. Réduisez le volume traité ou contactez le support si la requête doit absolument aboutir."
+    },
+    "validation": {
+      "invalid-field": {
+        "title": "Champ invalide",
+        "detail": "Vérifiez la valeur saisie."
+      },
+      "invalid_type": {
+        "title": "Type de valeur invalide",
+        "detail": "Vérifiez le type de valeur attendu."
+      },
+      "invalid_format": {
+        "title": "Format invalide",
+        "detail": "Vérifiez le format de la valeur saisie."
+      },
+      "invalid_value": {
+        "title": "Valeur invalide",
+        "detail": "Choisissez une valeur autorisée."
+      },
+      "too_small": {
+        "title": "Valeur trop petite",
+        "detail": "La valeur saisie est inférieure au minimum autorisé."
+      },
+      "too_big": {
+        "title": "Valeur trop grande",
+        "detail": "La valeur saisie dépasse le maximum autorisé."
+      },
+      "not_multiple_of": {
+        "title": "Valeur invalide",
+        "detail": "Saisissez une valeur conforme au multiple attendu."
+      },
+      "unrecognized_keys": {
+        "title": "Champ non reconnu",
+        "detail": "Supprimez les champs qui ne sont pas acceptés."
+      },
+      "custom": {
+        "title": "Valeur invalide",
+        "detail": "Vérifiez les conditions de saisie."
+      }
+    },
+    "auth": {
+      "invalid_credentials": {
+        "title": "Identifiants incorrects",
+        "detail": "L’adresse e-mail, le numéro de téléphone ou le mot de passe est incorrect."
+      },
+      "password_login_unavailable": {
+        "title": "Connexion par mot de passe indisponible",
+        "detail": "Ce compte utilise un fournisseur externe pour se connecter. Choisissez cette méthode de connexion."
+      },
+      "mfa_required": {
+        "title": "Vérification supplémentaire requise",
+        "detail": "Saisissez le code de vérification pour terminer la connexion."
+      },
+      "mfa_invalid": {
+        "title": "Code de vérification invalide",
+        "detail": "Le code de vérification est incorrect ou expiré."
+      },
+      "challenge_invalid": {
+        "title": "Code invalide",
+        "detail": "Le code saisi est incorrect ou expiré."
+      },
+      "challenge_expired": {
+        "title": "Code expiré",
+        "detail": "Demandez un nouveau code de vérification."
+      },
+      "challenge_attempts_exceeded": {
+        "title": "Trop de tentatives",
+        "detail": "Le nombre de tentatives autorisé est atteint. Demandez un nouveau code."
+      },
+      "password_weak": {
+        "title": "Mot de passe trop faible",
+        "detail": "Choisissez un mot de passe conforme à la politique de sécurité."
+      },
+      "user_disabled": {
+        "title": "Compte désactivé",
+        "detail": "Ce compte a été désactivé. Contactez l’assistance."
+      },
+      "user_locked": {
+        "title": "Compte temporairement verrouillé",
+        "detail": "Trop de tentatives de connexion. Réessayez plus tard."
+      },
+      "email_taken": {
+        "title": "Adresse e-mail déjà utilisée",
+        "detail": "Un compte utilise déjà cette adresse e-mail."
+      },
+      "phone_taken": {
+        "title": "Numéro de téléphone déjà utilisé",
+        "detail": "Un compte utilise déjà ce numéro de téléphone."
+      },
+      "contact_required": {
+        "title": "Coordonnée requise",
+        "detail": "Fournissez au moins une adresse e-mail ou un numéro de téléphone."
+      },
+      "consent_required": {
+        "title": "Consentement requis",
+        "detail": "Acceptez les conditions requises pour créer votre compte."
+      },
+      "recovery_code_invalid": {
+        "title": "Code de récupération invalide",
+        "detail": "Le code de récupération est incorrect ou a déjà été utilisé."
+      },
+      "challenge_wrong_purpose": {
+        "title": "Code non adapté à cette opération",
+        "detail": "Ce code ne peut pas être utilisé pour cette opération. Demandez un nouveau code."
+      },
+      "invalid_status_transition": {
+        "title": "Changement de statut invalide",
+        "detail": "Cette modification de statut n’est pas autorisée."
+      },
+      "mfa_already_enrolled": {
+        "title": "Authentification déjà configurée",
+        "detail": "Un facteur d’authentification est déjà actif pour ce compte."
+      },
+      "device_limit_reached": {
+        "title": "Limite d’appareils atteinte",
+        "detail": "La limite d’appareils autorisés pour ce compte est atteinte. Connectez-vous depuis un appareil connu et révoquez-en un pour continuer."
+      },
+      "device_id_invalid": {
+        "title": "Identifiant d’appareil invalide",
+        "detail": "L’identifiant de l’appareil doit être un UUID valide."
+      },
+      "device_current_unknown": {
+        "title": "Appareil courant non identifié",
+        "detail": "L’appareil utilisé ne peut pas être identifié. Réessayez."
+      },
+      "session_context_missing": {
+        "title": "Contexte de session manquant",
+        "detail": "Cette opération nécessite une session active."
+      },
+      "session_not_found": {
+        "title": "Session introuvable",
+        "detail": "Cette session n’existe pas ou n’appartient pas à votre compte."
+      },
+      "required": {
+        "title": "Authentification requise",
+        "detail": "Connectez-vous pour effectuer cette opération."
+      }
+    },
+    "mfa": {
+      "factor_not_found": {
+        "title": "Facteur d’authentification introuvable",
+        "detail": "Aucun facteur MFA ne correspond à cet identifiant."
+      }
+    },
+    "ussd": {
+      "context_too_large": {
+        "title": "Contexte USSD trop volumineux",
+        "detail": "Les informations de session dépassent la taille autorisée."
+      },
+      "raw_body_missing": {
+        "title": "Vérification de la requête indisponible",
+        "detail": "La requête ne peut pas être vérifiée en raison d’une configuration serveur."
+      },
+      "signature_missing": {
+        "title": "Signature de requête manquante",
+        "detail": "La signature de sécurité requise n’a pas été fournie."
+      },
+      "signature_invalid": {
+        "title": "Signature de requête invalide",
+        "detail": "La signature de sécurité de la requête n’est pas valide."
+      }
+    },
+    "invitations": {
+      "not_found": {
+        "title": "Invitation introuvable",
+        "detail": "Cette invitation n’existe pas ou n’est plus disponible."
+      },
+      "expired": {
+        "title": "Invitation expirée",
+        "detail": "Cette invitation a expiré. Demandez une nouvelle invitation."
+      },
+      "already_accepted": {
+        "title": "Invitation déjà acceptée",
+        "detail": "Cette invitation a déjà été acceptée."
+      },
+      "already_pending": {
+        "title": "Invitation déjà envoyée",
+        "detail": "Une invitation en attente existe déjà pour cette adresse."
+      },
+      "not_pending": {
+        "title": "Invitation non disponible",
+        "detail": "Cette invitation ne peut plus être acceptée."
+      },
+      "revoked": {
+        "title": "Invitation révoquée",
+        "detail": "Cette invitation a été révoquée. Demandez une nouvelle invitation."
+      },
+      "missing_role": {
+        "title": "Rôle requis",
+        "detail": "Sélectionnez un rôle pour le membre invité."
+      },
+      "platform_role_forbidden": {
+        "title": "Rôle non autorisé",
+        "detail": "Ce rôle ne peut pas être attribué dans cette organisation."
+      },
+      "unexpected_role": {
+        "title": "Rôle invalide",
+        "detail": "Le rôle sélectionné n’est pas valide pour cette invitation."
+      }
+    },
+    "organizations": {
+      "not_found": {
+        "title": "Organisation introuvable",
+        "detail": "Cette organisation n’existe pas ou n’est plus disponible."
+      },
+      "not_member": {
+        "title": "Accès à l’organisation refusé",
+        "detail": "Vous ne faites pas partie de cette organisation."
+      }
+    },
+    "users": {
+      "not_found": {
+        "title": "Utilisateur introuvable",
+        "detail": "Cet utilisateur n’existe pas ou n’est plus disponible."
+      }
+    },
+    "roles": {
+      "not_found": {
+        "title": "Rôle introuvable",
+        "detail": "Le rôle demandé n’existe pas ou n’est plus disponible."
+      }
+    },
+    "device": {
+      "not_found": {
+        "title": "Appareil introuvable",
+        "detail": "Cet appareil n’existe pas ou n’est plus associé à votre compte."
+      }
+    },
+    "marketplace": {
+      "organization_not_found": {
+        "title": "Organisation introuvable",
+        "detail": "L’organisation associée à cette demande n’existe pas ou n’est plus disponible."
+      }
+    }
+  },
+  "emails": {
+    "auth": {
+      "common": {
+        "footerTagline": "Simplifier la fiscalité pour chaque entreprise du Cameroun.",
+        "footerAutoNote": "Cet email vous a été envoyé automatiquement — merci de ne pas y répondre.",
+        "footerRights": "Tous droits réservés.",
+        "aboutLabel": "À propos",
+        "contactLabel": "Contact",
+        "termsLabel": "CGU",
+        "privacyLabel": "Confidentialité",
+        "legalLabel": "Mentions légales",
+        "helpLabel": "Consulter le centre d'aide",
+        "supportNote": "Une question ? Notre équipe est là pour vous aider.",
+        "detailsLabel": "Détails",
+        "dateLabel": "Date",
+        "deviceLabel": "Appareil",
+        "ipLabel": "Adresse IP",
+        "locationLabel": "Localisation",
+        "providerLabel": "Fournisseur",
+        "unknownValue": "Inconnue",
+        "unknownDevice": "Appareil inconnu",
+        "unknownBrowser": "Navigateur",
+        "unknownOs": "inconnu"
+      },
+      "sms": {
+        "verificationCode": "{appName} : votre code de vérification est {code}. Il expire dans {minutes} min.",
+        "verificationCodeWithLink": "{appName} : code {code}, valable {minutes} min. Vérifiez : {url}",
+        "passwordResetCode": "{appName} : votre code de réinitialisation est {code}. Il expire dans {minutes} min.",
+        "contactChangeCode": "{appName} : votre code de confirmation est {code}. Il expire dans {minutes} min.",
+        "contactChangeCodeWithLink": "{appName} : code {code}, valable {minutes} min. Confirmez : {url}"
+      },
+      "templates": {
+        "verify-code": {
+          "subject": "Votre invitation partenaire GUC · Vérifiez votre adresse",
+          "preheader": "Confirmez votre adresse pour activer votre espace partenaire GUC.",
+          "badgeVerify": "Confirmation",
+          "title": "Vérifiez votre adresse email",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Vous avez été invité comme partenaire GUC. Saisissez ce code pour confirmer votre adresse. Vous pourrez ensuite définir votre mot de passe et accéder à votre espace partenaire.",
+          "codeLabel": "Votre code de vérification",
+          "expiresLabel": "Expire dans {minutes} minutes",
+          "maxAttemptsLabel": "{count} tentatives maximum",
+          "orLabel": "ou",
+          "linkCtaLabel": "Vérifier mon compte",
+          "linkFallbackText": "Le bouton ne fonctionne pas ? Copiez ce lien :",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de cette demande ?",
+          "disclaimerBody": "Ignorez cet email. Ne partagez jamais ce code. GUC ne vous demandera jamais votre code par téléphone ou email."
+        },
+        "password-reset-code": {
+          "subject": "Réinitialisez votre mot de passe · GUC",
+          "preheader": "Votre code de réinitialisation GUC : {code} — expire dans {minutes} minutes",
+          "title": "Réinitialisation de votre mot de passe",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Vous avez demandé à réinitialiser le mot de passe de votre compte GUC. Saisissez le code ci-dessous pour continuer.",
+          "codeLabel": "Votre code de réinitialisation",
+          "expiresLabel": "Expire dans {minutes} minutes",
+          "maxAttemptsLabel": "{count} tentatives maximum",
+          "orLabel": "ou",
+          "linkCtaLabel": "Réinitialiser mon mot de passe",
+          "linkFallbackText": "Le bouton ne fonctionne pas ? Copiez ce lien :",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de cette demande ?",
+          "disclaimerBody": "Ignorez cet email. Votre mot de passe restera inchangé."
+        },
+        "password-reset-success": {
+          "subject": "Votre mot de passe a été réinitialisé · GUC",
+          "preheader": "Le mot de passe de votre compte GUC a été modifié.",
+          "badgeSuccess": "Modification confirmée",
+          "title": "Mot de passe réinitialisé",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Le mot de passe de votre compte GUC a été réinitialisé avec succès. Pour votre sécurité, toutes les autres sessions actives ont été déconnectées.",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de ce changement ?",
+          "disclaimerBody": "Votre compte est peut-être compromis. Réinitialisez immédiatement votre mot de passe et contactez notre support.",
+          "ctaLabel": "Se connecter",
+          "supportNote": "Si vous avez besoin d'aide, contactez notre équipe de support."
+        },
+        "welcome": {
+          "subject": "Bienvenue sur GUC, {firstName} !",
+          "preheader": "Votre espace GUC est prêt. Commencez à gérer vos obligations.",
+          "badgeWelcome": "Bienvenue",
+          "title": "Bienvenue, {firstName} 👋",
+          "bodyLine1": "Nous sommes ravis de vous accueillir sur GUC, la plateforme qui simplifie la gestion fiscale des entreprises du Cameroun.",
+          "step1": "Complétez le profil de votre entreprise (NIU, RCCM)",
+          "step2": "Ajoutez vos premiers clients et fournisseurs",
+          "step3": "Configurez vos obligations fiscales et sociales",
+          "step4": "Suivez vos déclarations et paiements en temps réel",
+          "ctaLabel": "Accéder à mon tableau de bord",
+          "supportNote": "Notre équipe est là pour vous accompagner dans vos premiers pas."
+        },
+        "oauth-provider-linked": {
+          "subject": "Connexion {provider} liée à votre compte GUC",
+          "preheader": "Un nouveau moyen de connexion a été ajouté à votre compte.",
+          "badgeLinked": "Connexion liée",
+          "title": "Connexion {provider} liée",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Le fournisseur {provider} a été lié à votre compte GUC. Vous pouvez désormais l'utiliser pour vous connecter.",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de ce changement ?",
+          "disclaimerBody": "Sécurisez immédiatement votre compte et retirez ce fournisseur de connexion si nécessaire.",
+          "ctaLabel": "Gérer mes connexions",
+          "supportNote": "Contactez le support si vous avez besoin d'aide."
+        },
+        "oauth-provider-unlinked": {
+          "subject": "Connexion {provider} retirée de votre compte GUC",
+          "preheader": "Un fournisseur de connexion a été retiré de votre compte.",
+          "badgeUnlinked": "Connexion retirée",
+          "title": "Connexion {provider} retirée",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Le fournisseur {provider} a été retiré de votre compte GUC. Vous ne pourrez plus l'utiliser pour vous connecter.",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de ce changement ?",
+          "disclaimerBody": "Vérifiez immédiatement la sécurité de votre compte et contactez notre support.",
+          "ctaLabel": "Vérifier mes paramètres de sécurité",
+          "supportNote": "Contactez le support si vous avez besoin d'aide."
+        },
+        "login-new-device": {
+          "subject": "Nouvelle connexion détectée sur votre compte GUC",
+          "preheader": "Une connexion depuis un nouvel appareil a été détectée.",
+          "badgeNewDevice": "Nouvelle connexion",
+          "title": "Nouvelle connexion détectée",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Une nouvelle connexion à votre compte GUC a été détectée depuis un appareil que nous ne reconnaissons pas. Si c'était bien vous, aucune action n'est requise.",
+          "sessionsLabel": "Sessions actives",
+          "activeSessions": "{count} sessions actives",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de cette connexion ?",
+          "disclaimerBody": "Votre mot de passe est peut-être compromis. Changez-le immédiatement et déconnectez toutes les sessions actives.",
+          "ctaLabel": "Sécuriser mon compte",
+          "supportNote": "Contactez immédiatement notre support si vous suspectez un accès non autorisé."
+        },
+        "account-locked": {
+          "subject": "Votre compte GUC est temporairement verrouillé",
+          "preheader": "Plusieurs tentatives de connexion ont échoué.",
+          "badgeLocked": "Compte verrouillé",
+          "title": "Compte temporairement verrouillé",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Pour votre sécurité, votre compte GUC a été temporairement verrouillé suite à plusieurs tentatives de connexion infructueuses.",
+          "maxAttemptsLabel": "Tentatives échouées",
+          "maxAttempts": "{count} tentatives",
+          "unlockTimeLabel": "Déblocage automatique",
+          "disclaimerTitle": "Que faire ?",
+          "disclaimerBody": "Patientez jusqu'à l'heure de déblocage indiquée ci-dessus, ou réinitialisez votre mot de passe dès maintenant. Si vous pensez être victime d'une tentative de piratage, contactez notre support.",
+          "ctaLabel": "Réinitialiser mon mot de passe",
+          "supportNote": "Si vous ne reconnaissez pas ces tentatives, contactez notre support."
+        },
+        "password-changed": {
+          "subject": "Mot de passe modifié · GUC",
+          "preheader": "Le mot de passe de votre compte GUC a été modifié.",
+          "badgeChanged": "Modification confirmée",
+          "title": "Mot de passe modifié",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Le mot de passe de votre compte GUC a été modifié avec succès. Pour votre sécurité, toutes les autres sessions actives ont été déconnectées.",
+          "sessionsRevokedLabel": "Sessions déconnectées",
+          "sessionsRevoked": "{count} sessions",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de ce changement ?",
+          "disclaimerBody": "Votre compte est peut-être compromis. Réinitialisez immédiatement votre mot de passe et contactez le support.",
+          "ctaLabel": "Vérifier mes sessions",
+          "supportNote": "Contactez immédiatement notre support si vous suspectez un accès non autorisé."
+        },
+        "mfa-enabled": {
+          "subject": "Authentification à deux facteurs activée · GUC",
+          "preheader": "Votre compte bénéficie maintenant d'une protection supplémentaire.",
+          "badgeMfaEnabled": "2FA activée",
+          "title": "Authentification à deux facteurs activée",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "L'authentification à deux facteurs a été activée sur votre compte GUC. Vos connexions sont désormais protégées par un code supplémentaire en plus de votre mot de passe.",
+          "methodLabel": "Méthode",
+          "method": "Application d'authentification (TOTP)",
+          "disclaimerTitle": "Vos codes de récupération",
+          "disclaimerBody": "Conservez vos codes de récupération dans un endroit sûr. Ils vous permettront d'accéder à votre compte si vous perdez votre téléphone.",
+          "ctaLabel": "Voir mes paramètres de sécurité",
+          "supportNote": "Contactez notre support si vous n'avez pas activé cette protection."
+        },
+        "mfa-disabled": {
+          "subject": "Authentification à deux facteurs désactivée · GUC",
+          "preheader": "La protection supplémentaire de votre compte a été désactivée.",
+          "badgeMfaDisabled": "2FA désactivée",
+          "title": "Authentification à deux facteurs désactivée",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "L'authentification à deux facteurs a été DÉSACTIVÉE sur votre compte GUC. Votre compte est désormais protégé uniquement par votre mot de passe.",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de ce changement ?",
+          "disclaimerBody": "Votre compte est peut-être compromis. Réactivez immédiatement l'authentification à deux facteurs et changez votre mot de passe.",
+          "ctaLabel": "Réactiver l'authentification à deux facteurs",
+          "supportNote": "Contactez immédiatement notre support si vous suspectez un accès non autorisé."
+        },
+        "email-change-notify": {
+          "subject": "Changement d’adresse email en cours — GUC",
+          "preheader": "Une demande de changement de votre adresse email est en cours.",
+          "badgeChangeNotice": "Changement en cours",
+          "title": "Votre adresse email est en cours de modification",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Une demande de modification de l’adresse email de votre compte GUC a été effectuée. Un code de vérification a été envoyé à la nouvelle adresse pour confirmer le changement.",
+          "oldValueLabel": "Ancienne adresse",
+          "newValueLabel": "Nouvelle adresse",
+          "expiresLabel": "Le lien d'annulation expire dans 24 heures",
+          "disclaimerTitle": "C'était vous ?",
+          "disclaimerBody": "Aucune action n'est nécessaire. Une fois le code saisi depuis la nouvelle adresse, votre compte utilisera cette nouvelle adresse pour toutes les communications.",
+          "ctaLabel": "Annuler le changement"
+        },
+        "email-change-verify": {
+          "subject": "Confirmez votre nouvelle adresse email — GUC",
+          "preheader": "Code : {code} — expire dans {minutes} minutes",
+          "badgeVerify": "Vérification requise",
+          "title": "Confirmez votre nouvelle adresse email",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Vous avez demandé à utiliser cette adresse comme nouvelle adresse email de votre compte GUC. Saisissez le code ci-dessous pour confirmer le changement :",
+          "codeLabel": "Votre code de vérification",
+          "expiresLabel": "Expire dans {minutes} minutes",
+          "maxAttemptsLabel": "{count} tentatives maximum",
+          "orLabel": "ou",
+          "linkCtaLabel": "Confirmer la nouvelle adresse",
+          "linkFallbackText": "Le bouton ne fonctionne pas ? Copiez ce lien :",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de cette demande ?",
+          "disclaimerBody": "Ignorez cet email. Votre adresse email actuelle restera inchangée et le changement sera automatiquement annulé."
+        },
+        "phone-change-notify": {
+          "subject": "Changement de numéro de téléphone en cours — GUC",
+          "preheader": "Une demande de changement de votre numéro de téléphone est en cours.",
+          "badgeChangeNotice": "Changement en cours",
+          "title": "Votre numéro de téléphone est en cours de modification",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Une demande de modification du numéro de téléphone de votre compte GUC a été effectuée. Un code de vérification a été envoyé au nouveau numéro pour confirmer le changement.",
+          "oldValueLabel": "Ancien numéro",
+          "newValueLabel": "Nouveau numéro",
+          "expiresLabel": "Le lien d'annulation expire dans 24 heures",
+          "disclaimerTitle": "C'était vous ?",
+          "disclaimerBody": "Aucune action n'est nécessaire. Une fois le code saisi depuis votre nouveau numéro, votre compte utilisera ce numéro pour les SMS de sécurité.",
+          "ctaLabel": "Annuler le changement"
+        },
+        "phone-change-verify": {
+          "subject": "Confirmez votre nouveau numéro de téléphone — GUC",
+          "preheader": "Votre code de confirmation expire dans {minutes} minutes.",
+          "badgeVerify": "Vérification requise",
+          "title": "Confirmez votre nouveau numéro de téléphone",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Vous avez demandé à utiliser ce numéro comme nouveau numéro de téléphone de votre compte GUC. Saisissez le code ci-dessous pour confirmer le changement :",
+          "codeLabel": "Votre code de vérification",
+          "expiresLabel": "Expire dans {minutes} minutes",
+          "maxAttemptsLabel": "{count} tentatives maximum",
+          "orLabel": "ou",
+          "linkCtaLabel": "Confirmer le nouveau numéro",
+          "linkFallbackText": "Le bouton ne fonctionne pas ? Copiez ce lien :",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de cette demande ?",
+          "disclaimerBody": "Ignorez cet email. Votre numéro de téléphone actuel restera inchangé et le changement sera automatiquement annulé."
+        },
+        "email-change-confirmed": {
+          "subject": "Votre adresse email a été modifiée · GUC",
+          "preheader": "Le changement de votre adresse email est confirmé.",
+          "badgeConfirmed": "Changement confirmé",
+          "title": "Votre adresse email a été modifiée",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "L’adresse email de votre compte GUC a été modifiée avec succès.",
+          "detailsLabel": "Détails du changement",
+          "dateLabel": "Date",
+          "oldValueLabel": "Ancienne adresse",
+          "newValueLabel": "Nouvelle adresse",
+          "sessionsRevokedLabel": "Sessions déconnectées",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de cette action ?",
+          "disclaimerBody": "Votre compte est peut-être compromis. Contactez immédiatement notre support.",
+          "ctaLabel": "Contacter le support"
+        },
+        "phone-change-confirmed": {
+          "subject": "Votre numéro de téléphone a été modifié · GUC",
+          "preheader": "Le changement de votre numéro de téléphone est confirmé.",
+          "badgeConfirmed": "Changement confirmé",
+          "title": "Votre numéro de téléphone a été modifié",
+          "greeting": "Bonjour {firstName},",
+          "bodyLine1": "Le numéro de téléphone de votre compte GUC a été modifié avec succès.",
+          "detailsLabel": "Détails du changement",
+          "dateLabel": "Date",
+          "oldValueLabel": "Ancien numéro",
+          "newValueLabel": "Nouveau numéro",
+          "sessionsRevokedLabel": "Sessions déconnectées",
+          "disclaimerTitle": "Vous n'êtes pas à l'origine de cette action ?",
+          "disclaimerBody": "Votre compte est peut-être compromis. Contactez immédiatement notre support.",
+          "ctaLabel": "Contacter le support"
+        }
+      }
     }
   }
 }

@@ -16,13 +16,13 @@ GUC — centralisateur de commandes de la base de données
 $ROOT   (base : ${DATABASE_URL##*/})
 
   ── Base de données ──────────────────────────────────────────────────
-  up                 Applique les 22 migrations (transaction par migration)
+  up                 Applique toutes les migrations ordonnées
   down               Rejoue les retours arrière dans l'ordre inverse
   seed               Charge uniquement le référentiel (pays, devises…)
   seed:dev           Charge en plus le jeu de démonstration (Amina & Nguemo)
-  test               Lance les 11 suites d'assertions SQL
+  test               Lance les 12 suites d'assertions SQL
   test:concurrency   Teste la numérotation et les factures simultanées
-  verify             Vérifie que les 22 retours arrière restaurent l'état exact
+  verify             Vérifie que les retours arrière restaurent l'état exact
   reset              reset_local.sh + up + seed
   reset:dev          reset_local.sh + up + seed --dev
 

@@ -81,7 +81,7 @@ export class PayrollLinesRepository extends SqlRepository {
   async list(ctx: TenantContext, limit = 50): Promise<PayrollLinesRow[]> {
     return this.query<PayrollLinesRow>(
       ctx,
-      'SELECT * FROM payroll_lines ORDER BY created_at DESC, id DESC LIMIT $1',
+      'SELECT * FROM payroll_lines ORDER BY payroll_run_id DESC, employee_id DESC LIMIT $1',
       [Math.min(Math.max(limit, 1), 200)],
     );
   }

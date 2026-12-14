@@ -1,35 +1,32 @@
-/**
- * Rôle : Page détail de `notification_preferences`. Affiche la ligne, son historique (audit_timeline) et les actions autorisées selon les permissions.
- *
- * Dépend de :
- *   - apps/web/features/notifications/notification-preferences/api.ts
- *   - apps/web/components/common/audit-timeline.tsx
- *
- * Ressources DB touchées : notification_preferences
- *
- * À implémenter :
- *   - export default async function NotificationPreferencesDetailPage({ params })
- *
- * À respecter :
- *   - Vérifier côté serveur que l'utilisateur a bien accès à cette ressource.
- *   - Afficher Not Found si la ressource n'existe pas OU n'est pas accessible (ne jamais révéler l'existence).
- *
- * Migrations d'origine : 0019_channels_security
- */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
-export default async function DetailPage({
+import Link from 'next/link';
+import { PageContainer } from '@/components/layout/page-container';
+import { PageHeader } from '@/components/layout/page-header';
+
+export default async function NotificationPreferenceDetailPage({
   params,
 }: {
-  params: Promise<{ locale: string; organizationId?: string; id: string }>;
+  params: Promise<{ locale: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { locale, id } = await params;
   return (
-    <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
-    </main>
+    <PageContainer size="default">
+      <PageHeader
+        eyebrow="Compte"
+        title="Détail indisponible"
+        description="L’API ne fournit pas de route de détail par préférence."
+      />
+      <div className="max-w-2xl rounded-xl border p-5">
+        <p className="text-muted-foreground text-sm">
+          La préférence « {id} » se consulte dans la liste globale et se modifie avec son
+          interrupteur.
+        </p>
+        <Link
+          className="hover:bg-muted mt-4 inline-flex rounded-md border px-4 py-2 text-sm"
+          href={`/${locale}/me/notification-preferences`}
+        >
+          Voir les préférences
+        </Link>
+      </div>
+    </PageContainer>
   );
 }

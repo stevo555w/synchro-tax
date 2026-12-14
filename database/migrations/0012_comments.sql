@@ -92,9 +92,6 @@ COMMENT ON TABLE invoice_lines IS 'Lignes d''un document commercial. Montants ne
 COMMENT ON COLUMN invoice_lines.tax_rate_percent IS 'Taux appliqué à la ligne. Provient d''un référentiel validé ou d''une saisie explicite, jamais d''une valeur par défaut fiscale.';
 COMMENT ON TABLE invoice_payments IS 'Règlements reçus d''un client. manual : enregistré par l''utilisateur. provider : confirmé seulement par une tentative de paiement réussie.';
 
-COMMENT ON TABLE integration_connections IS 'Connexions d''intégration. Aucune connexion de production ne peut être activée sans accès confirmé et preuve. Aucun secret : seulement une référence vers le coffre.';
-COMMENT ON COLUMN integration_connections.secret_reference IS 'Nom du secret dans le gestionnaire de secrets. Jamais la valeur.';
-COMMENT ON COLUMN integration_connections.evidence_reference IS 'Référence du contrat, de l''autorisation ou de la documentation prouvant l''accès.';
 COMMENT ON TABLE payment_providers IS 'Prestataires de paiement. Un prestataire réel exige une connexion d''intégration ; le prestataire sandbox est signalé et ses reçus aussi.';
 COMMENT ON TABLE payment_attempts IS 'Tentative de paiement (UC-07). Statut interne ; succeeded exige un événement vérifié du prestataire. Identité et montant immuables.';
 COMMENT ON COLUMN payment_attempts.internal_reference IS 'Référence interne unique transmise au prestataire.';
@@ -116,7 +113,6 @@ COMMENT ON COLUMN audit_events.ip_address IS 'Adresse IP de l''acteur. Donnée p
 COMMENT ON TABLE support_tickets IS 'Demandes d''assistance. Les agents travaillent via v_support_tickets_masked, sans montants ni documents.';
 COMMENT ON TABLE support_ticket_messages IS 'Échanges d''un ticket, notes internes comprises. Append-only.';
 COMMENT ON TABLE outbox_events IS 'File transactionnelle d''événements à publier (notifications, transmissions). dedupe_key évite les doublons.';
-COMMENT ON TABLE integration_exchanges IS 'Journal des échanges avec les systèmes externes, sans secrets ni contenu complet. Append-only.';
 COMMENT ON TABLE api_idempotency_keys IS 'Clés d''idempotence des requêtes d''écriture de l''API, avec réponse mémorisée jusqu''à expiration.';
 COMMENT ON TABLE state_transitions IS 'Transitions d''état autorisées par entité. Source unique des machines à états appliquées par trigger.';
 

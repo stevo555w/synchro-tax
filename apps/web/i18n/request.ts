@@ -42,6 +42,11 @@ export default getRequestConfig(async () => {
   return {
     locale: resolved,
     messages: (await import(`../messages/${resolved}.json`)).default,
+    // ⚠️ Dette V1.5 — hardcodé Africa/Douala. Les 6 pays CEMAC sont tous
+    // en WAT (UTC+1) donc pas de bug fonctionnel aujourd'hui. Dès qu'on
+    // ajoute un pays hors WAT ou qu'on supporte le multi-fuseau (utilisateur
+    // en Europe consultant une org camerounaise), lire le fuseau depuis
+    // `countries.timezone` via l'org active, ou `users.timezone`.
     timeZone: 'Africa/Douala',
     now: new Date(),
   };

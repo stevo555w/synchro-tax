@@ -1,16 +1,23 @@
 [project]
 name = "document-intelligence"
 version = "0.1.0"
-description = "Add your description here"
+description = "Internal OCR, malware scanning, and RFC 3161 timestamp service"
 readme = "README.md"
 authors = [
     { name = "Steve Junior", email = "ngninguioadeline@gmail.com" }
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "arq>=0.26.3",
     "fastapi[standard]>=0.157.0",
     "httpx>=0.28.1",
+    "openpyxl>=3.1.5",
+    "pdf2image>=1.17.0",
+    "pdfplumber>=0.11.0",
+    "pillow>=11.0.0",
     "pydantic-settings>=2.16.1",
+    "pypdf>=5.0.0",
+    "pytesseract>=0.3.13",
     "python-multipart>=0.0.32",
 ]
 
@@ -27,5 +34,11 @@ dev = [
     "mypy>=2.4.0",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
+    "reportlab>=4.2.0",
     "ruff>=0.17.1",
+    "types-openpyxl>=3.1.5.20250919",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

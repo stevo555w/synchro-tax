@@ -1,33 +1,24 @@
-/**
- * Rôle : Page liste de `notifications`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
- *
- * Dépend de :
- *   - apps/web/features/notifications/notifications/columns.tsx
- *   - apps/web/features/notifications/notifications/api.ts
- *
- * Ressources DB touchées : notifications
- *
- * À implémenter :
- *   - export default async function NotificationsListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0009_platform
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
+import { DemoNotificationsPage } from '@/components/notifications/demo-notifications';
+import { isDemoDataEnabled } from '@/lib/demo/demo-mode';
+
+export default async function NotificationsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  searchParams: Promise<{ filter?: string | string[] }>;
 }) {
-  await searchParams;
+  const { filter } = await searchParams;
+  if (isDemoDataEnabled()) {
+    return (
+      <DemoNotificationsPage filter={Array.isArray(filter) ? (filter[0] ?? '') : (filter ?? '')} />
+    );
+  }
+
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">notifications</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+    <main className="mx-auto max-w-5xl p-8">
+      <h1 className="text-2xl font-semibold">Notifications</h1>
+      <p className="text-muted-foreground mt-2 text-sm">
+        Les notifications seront chargees depuis votre compte.
+      </p>
     </main>
   );
 }

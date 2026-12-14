@@ -1,33 +1,24 @@
-/**
- * Rôle : Page liste de `employees`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
- *
- * Dépend de :
- *   - apps/web/features/payroll/employees/columns.tsx
- *   - apps/web/features/payroll/employees/api.ts
- *
- * Ressources DB touchées : employees
- *
- * À implémenter :
- *   - export default async function EmployeesListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0018_commerce_payroll
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
-  searchParams,
+import { DemoEmployeesPage } from '@/components/payroll/demo-employees-page';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
+export default async function EmployeesPage({
+  params,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ organizationId: string }>;
 }) {
-  await searchParams;
+  const { organizationId } = await params;
+
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    return <DemoEmployeesPage organizationId={organizationId} />;
+  }
+
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">employees</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+    <main className="mx-auto max-w-3xl space-y-3 p-6 md:p-8">
+      <p className="text-primary text-sm font-medium">REGISTRE DU PERSONNEL</p>
+      <h1 className="text-2xl font-semibold">Salariés</h1>
+      <p className="text-muted-foreground text-sm">
+        Les fiches réelles seront chargées depuis le service de données.
+      </p>
     </main>
   );
 }

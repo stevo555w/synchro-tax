@@ -32,10 +32,14 @@ import type { TenantContext } from '../../../database/tenant-context';
 /** Row typé de la table notifications. */
 export interface NotificationsRow {
   id: string;
-  organization_id: string;
+  user_id: string;
+  organization_id: string | null;
+  type: string;
+  params: Record<string, unknown>;
+  related_object_type: string | null;
+  related_object_id: string | null;
   created_at: string;
-  updated_at: string;
-  row_version: number;
+  read_at: string | null;
   // TODO: colonnes métier
 }
 
@@ -67,8 +71,10 @@ export class NotificationsRepository extends SqlRepository {
   ): Promise<NotificationsRow | null> {
     return this.queryOne<NotificationsRow>(
       ctx,
-      'SELECT * FROM notifications WHERE id = $1',
-      [id],
+      `SELECT id, user_id, organization_id, type, params, related_object_type,
+              related_object_id, created_at, read_at
+       FROM notifications WHERE id = $1 AND user_id = $2`,
+      [id, ctx.userId],
     );
   }
 
@@ -81,8 +87,25 @@ export class NotificationsRepository extends SqlRepository {
   async list(ctx: TenantContext, limit = 50): Promise<NotificationsRow[]> {
     return this.query<NotificationsRow>(
       ctx,
-      'SELECT * FROM notifications ORDER BY created_at DESC, id DESC LIMIT $1',
-      [Math.min(Math.max(limit, 1), 200)],
+      `SELECT id, user_id, organization_id, type, params, related_object_type,
+              related_object_id, created_at, read_at
+       FROM notifications WHERE user_id = $1
+       ORDER BY created_at DESC, id DESC LIMIT $2`,
+      [ctx.userId, Math.min(Math.max(limit, 1), 200)],
+    );
+  }
+
+  async markRead(
+    ctx: TenantContext,
+    id: string,
+  ): Promise<NotificationsRow | null> {
+    return this.queryOne<NotificationsRow>(
+      ctx,
+      `UPDATE notifications SET read_at = COALESCE(read_at, now())
+       WHERE id = $1 AND user_id = $2
+       RETURNING id, user_id, organization_id, type, params, related_object_type,
+                 related_object_id, created_at, read_at`,
+      [id, ctx.userId],
     );
   }
 

@@ -1,22 +1,22 @@
 /**
  * Rôle : Tests unitaires de `MfaFactorsService`. Repository + services
- * mockés — aucune connexion DB, aucun chiffrement réel.
+ * mockés — aucune connexion DB ni résolution réelle de Vault.
  *
  *
  * Vérifie :
  *   - enrôlement : refus 409 si TOTP confirmé existe déjà
  *   - enrôlement : révocation des orphelins non confirmés
- *   - enrôlement : `encrypt()` appelé avant `repo.create()`
+ *   - enrôlement : secret écrit dans Vault avant `repo.create()`
  *   - enrôlement : retourne factorId + secret + otpauthUri + recoveryCodes
  *   - confirmation : refus 400 si code TOTP invalide
  *   - confirmation : refus 404 si facteur introuvable
- *   - confirmation : `decrypt()` appelé avant `totp.verifyCode()`
+ *   - confirmation : Vault résolu avant `totp.verifyCode()`
  *   - confirmation : marque `confirmed_at` en cas de succès
  *   - révocation : supprime les codes de secours si kind=totp
  *   - révocation : refus 404 si déjà révoqué/introuvable
- *   - verifyTotpForLogin : `decrypt()` appelé, retourne ok si code valide
+ *   - verifyTotpForLogin : Vault résolu, retourne ok si code valide
  *   - verifyTotpForLogin : retourne !ok si aucun facteur
- *   - verifyTotpForLogin : retourne !ok si `decrypt()` throw (ciphertext altéré)
+ *   - verifyTotpForLogin : retourne !ok si la résolution Vault échoue
  *   - hasConfirmedTotp : `true`/`false` selon présence
  *
  * Dépend de :
@@ -43,16 +43,14 @@ function makeCtx(): TenantContext {
 }
 
 /**
- * Ligne `mfa_factors` — le `secretReference` est chiffré (`enc:v1:…`)
- * depuis Phase 3. Le mock `decrypt()` retourne cette valeur telle quelle
- * pour simplifier les assertions côté `verifyCode(secret)`.
+ * Ligne `mfa_factors` — le secret est référencé par une URI Vault opaque.
  */
 function makeFactor(overrides: Partial<MfaFactorRow> = {}): MfaFactorRow {
   return {
     id: 'factor-uuid',
     kind: 'totp',
     label: 'Google Authenticator',
-    secretReference: 'enc:v1:mock-ciphertext',
+    secretReference: 'vault://123e4567-e89b-42d3-a456-426614174000',
     credentialId: null,
     confirmedAt: new Date('2026-06-01T10:00:00Z'),
     lastUsedAt: null,
@@ -66,7 +64,7 @@ describe('MfaFactorsService', () => {
   let repo: ReturnType<typeof makeRepo>;
   let totp: ReturnType<typeof makeTotp>;
   let recoveryCodes: ReturnType<typeof makeRecoveryCodes>;
-  let encryption: ReturnType<typeof makeEncryption>;
+  let secretVault: ReturnType<typeof makeSecretVault>;
   let service: MfaFactorsService;
 
   function makeRepo() {
@@ -96,19 +94,13 @@ describe('MfaFactorsService', () => {
     };
   }
 
-  /**
-   * Mock `SecretEncryptionService` :
-   *   - `encrypt(p)` → `'enc:v1:' + p` (déterministe, testable)
-   *   - `decrypt(p)` → strip du préfixe `enc:v1:` (retourne le plaintext)
-   *   - `isEncrypted(p)` → `p.startsWith('enc:v1:')`
-   *   - `canDecrypt(p)` → `true` par défaut
-   */
-  function makeEncryption() {
+  function makeSecretVault() {
     return {
-      encrypt: vi.fn((p: string) => `enc:v1:${p}`),
-      decrypt: vi.fn((p: string) => (p.startsWith('enc:v1:') ? p.slice(7) : p)),
-      isEncrypted: vi.fn((p: string) => p.startsWith('enc:v1:')),
-      canDecrypt: vi.fn(() => true),
+      store: vi
+        .fn()
+        .mockResolvedValue('vault://123e4567-e89b-42d3-a456-426614174000'),
+      resolve: vi.fn().mockResolvedValue('mock-totp-secret'),
+      delete: vi.fn().mockResolvedValue(undefined),
     };
   }
 
@@ -116,12 +108,14 @@ describe('MfaFactorsService', () => {
     repo = makeRepo();
     totp = makeTotp();
     recoveryCodes = makeRecoveryCodes();
-    encryption = makeEncryption();
+    secretVault = makeSecretVault();
     service = new MfaFactorsService(
       repo as never,
       totp as never,
       recoveryCodes as never,
-      encryption as never, // ← 4ᵉ argument (nouveau)
+      secretVault as never,
+      { findById: vi.fn().mockResolvedValue(null) } as never,
+      { send: vi.fn(), commonText: vi.fn(() => 'inconnu') } as never,
     );
   });
 
@@ -165,7 +159,7 @@ describe('MfaFactorsService', () => {
       );
     });
 
-    it('appelle encryption.encrypt() AVANT repo.create()', async () => {
+    it('stocke le secret dans Vault AVANT repo.create()', async () => {
       repo.findConfirmedTotpForUser.mockResolvedValue(null);
       repo.listForUser.mockResolvedValue([]);
       totp.generateSecret.mockReturnValue('SECRET32');
@@ -175,13 +169,15 @@ describe('MfaFactorsService', () => {
 
       await service.enrollTotp(makeCtx(), 'user-uuid', {});
 
-      // encrypt() a bien été appelé avec le secret en clair
-      expect(encryption.encrypt).toHaveBeenCalledWith('SECRET32');
-      // repo.create a reçu le ciphertext, PAS le secret en clair
+      expect(secretVault.store).toHaveBeenCalledWith(
+        'SECRET32',
+        'mfa-totp-factor',
+        'TOTP secret for an MFA factor',
+      );
       expect(repo.create).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
-          secretReference: 'enc:v1:SECRET32',
+          secretReference: 'vault://123e4567-e89b-42d3-a456-426614174000',
         }),
       );
       // ⚠️ Assertion défensive : le secret en clair ne doit JAMAIS
@@ -240,7 +236,7 @@ describe('MfaFactorsService', () => {
       ).rejects.toThrow(NotFoundException);
     });
 
-    it('appelle encryption.decrypt() AVANT totp.verifyCode()', async () => {
+    it('résout le secret Vault AVANT totp.verifyCode()', async () => {
       repo.findByIdForUser.mockResolvedValue(makeFactor());
       repo.findConfirmedTotpForUser.mockResolvedValue(makeFactor());
       totp.verifyCode.mockReturnValue(false);
@@ -251,10 +247,13 @@ describe('MfaFactorsService', () => {
         }),
       ).rejects.toThrow(BadRequestException);
 
-      // decrypt() a été appelé sur le ciphertext stocké
-      expect(encryption.decrypt).toHaveBeenCalledWith('enc:v1:mock-ciphertext');
-      // verifyCode a reçu le secret EN CLAIR (résultat du mock decrypt)
-      expect(totp.verifyCode).toHaveBeenCalledWith('mock-ciphertext', '999999');
+      expect(secretVault.resolve).toHaveBeenCalledWith(
+        'vault://123e4567-e89b-42d3-a456-426614174000',
+      );
+      expect(totp.verifyCode).toHaveBeenCalledWith(
+        'mock-totp-secret',
+        '999999',
+      );
       expect(repo.confirm).not.toHaveBeenCalled();
     });
 
@@ -289,8 +288,7 @@ describe('MfaFactorsService', () => {
         }),
       ).rejects.toThrow(BadRequestException);
 
-      // decrypt() n'est même pas appelé — on bail avant
-      expect(encryption.decrypt).not.toHaveBeenCalled();
+      expect(secretVault.resolve).not.toHaveBeenCalled();
     });
   });
 
@@ -344,8 +342,26 @@ describe('MfaFactorsService', () => {
       );
 
       expect(result).toEqual({ ok: false });
-      expect(encryption.decrypt).not.toHaveBeenCalled();
+      expect(secretVault.resolve).not.toHaveBeenCalled();
     });
+
+    it.each(['legacy-secret-value', 'vault://not-an-id'])(
+      'refuse la référence non Vault/UUID invalide (%s)',
+      async (secretReference) => {
+        repo.findConfirmedTotpForUser.mockResolvedValue(
+          makeFactor({ secretReference }),
+        );
+
+        const result = await service.verifyTotpForLogin(
+          makeCtx(),
+          'user-uuid',
+          '123456',
+        );
+
+        expect(result).toEqual({ ok: false });
+        expect(secretVault.resolve).not.toHaveBeenCalled();
+      },
+    );
 
     it('retourne { ok: false } si code invalide', async () => {
       repo.findConfirmedTotpForUser.mockResolvedValue(makeFactor());
@@ -358,7 +374,7 @@ describe('MfaFactorsService', () => {
       );
 
       expect(result).toEqual({ ok: false });
-      expect(encryption.decrypt).toHaveBeenCalled();
+      expect(secretVault.resolve).toHaveBeenCalled();
     });
 
     it('retourne { ok: true, factorId } et touche last_used_at', async () => {
@@ -379,11 +395,9 @@ describe('MfaFactorsService', () => {
       );
     });
 
-    it('retourne { ok: false } si decrypt() throw (ciphertext altéré)', async () => {
+    it('retourne { ok: false } si la résolution Vault échoue', async () => {
       repo.findConfirmedTotpForUser.mockResolvedValue(makeFactor());
-      encryption.decrypt.mockImplementation(() => {
-        throw new Error('GCM auth tag invalid');
-      });
+      secretVault.resolve.mockRejectedValue(new Error('Vault unavailable'));
 
       const result = await service.verifyTotpForLogin(
         makeCtx(),

@@ -1,33 +1,35 @@
-/**
- * Rôle : Page liste de `import_rows`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
- *
- * Dépend de :
- *   - apps/web/features/treasury/import-rows/columns.tsx
- *   - apps/web/features/treasury/import-rows/api.ts
- *
- * Ressources DB touchées : import_rows
- *
- * À implémenter :
- *   - export default async function ImportRowsListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0017_treasury_ledger
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
-  searchParams,
+import type { ImportRow } from '@/features/treasury/import-rows/api';
+import { TreasuryRecordList } from '@/features/treasury/read-views';
+import { serverHttp } from '@/lib/api/server';
+import { requireSession } from '@/lib/auth/session';
+import type { Locale } from '@/i18n/routing';
+import { notFound } from 'next/navigation';
+
+export default async function ImportRowsPage({
+  params,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ locale: string; organizationId: string }>;
 }) {
-  await searchParams;
+  const { locale, organizationId } = await params;
+  const session = await requireSession(locale);
+  if (session.currentOrganizationId !== organizationId) notFound();
+  const rows = await serverHttp.get<ImportRow[]>(
+    `/v1/organizations/${organizationId}/treasury/import-rows`,
+    { locale: locale as Locale, query: { limit: 200 } },
+  );
+
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">import-rows</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
-    </main>
+    <TreasuryRecordList
+      title="Lignes d’import"
+      description="Lignes reçues et résultat de traitement."
+      notice="Les lignes d’import sont consultables, mais le backend ne permet pas encore d’exécuter l’import ni d’appliquer le lot (cas d’usage import-statement et apply-import non implémentés)."
+      records={rows.map((row) => ({
+        id: row.id,
+        title: `Lot ${row.batch_id} · ligne ${row.row_number}`,
+        description: row.error_detail ?? row.error_code ?? JSON.stringify(row.raw),
+        status: row.status,
+        href: `/o/${organizationId}/treasury/import-rows/${row.id}`,
+      }))}
+    />
   );
 }

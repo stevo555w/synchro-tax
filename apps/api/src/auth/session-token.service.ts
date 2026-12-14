@@ -78,10 +78,15 @@ const RANDOM_BYTES = 32;
 const HMAC_BYTES = 16;
 
 /**
- * Séparateur interne entre le secret et la signature. `_` est base64url
- * safe, donc pas d'ambiguïté au split.
+ * Séparateur interne entre le secret et la signature. Les champs ont des
+ * longueurs encodées fixes : le parseur repère le séparateur par position,
+ * car `_` appartient également à l'alphabet Base64URL.
  */
 const SEPARATOR = '_';
+const RANDOM_PART_LENGTH = Math.ceil((RANDOM_BYTES * 8) / 6);
+const HMAC_PART_LENGTH = Math.ceil((HMAC_BYTES * 8) / 6);
+const TOKEN_LENGTH =
+  TOKEN_PREFIX.length + RANDOM_PART_LENGTH + 1 + HMAC_PART_LENGTH;
 
 /**
  * Résultat de `generate()` : le jeton à mettre en cookie et son hash à
@@ -194,15 +199,19 @@ export class SessionTokenService {
    * @returns `true` si la structure et la signature sont valides
    */
   verifyFormat(token: string): boolean {
-    if (typeof token !== 'string' || !token.startsWith(TOKEN_PREFIX)) {
+    if (
+      typeof token !== 'string' ||
+      token.length !== TOKEN_LENGTH ||
+      !token.startsWith(TOKEN_PREFIX)
+    ) {
       return false;
     }
-    const body = token.slice(TOKEN_PREFIX.length);
-    const parts = body.split(SEPARATOR);
-    if (parts.length !== 2) return false;
 
-    const [randomPart, hmacPart] = parts;
-    if (!randomPart || !hmacPart) return false;
+    const separatorIndex = TOKEN_PREFIX.length + RANDOM_PART_LENGTH;
+    if (token[separatorIndex] !== SEPARATOR) return false;
+
+    const randomPart = token.slice(TOKEN_PREFIX.length, separatorIndex);
+    const hmacPart = token.slice(separatorIndex + 1);
 
     let random: Buffer;
     let providedHmac: Buffer;

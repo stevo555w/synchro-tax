@@ -1,33 +1,12 @@
 /**
- * Rôle : Page liste de `ledger_accounts`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
+ * Liste les comptes du plan comptable courant de l'organisation active.
  *
- * Dépend de :
- *   - apps/web/features/ledger/ledger-accounts/columns.tsx
- *   - apps/web/features/ledger/ledger-accounts/api.ts
- *
- * Ressources DB touchées : ledger_accounts
- *
- * À implémenter :
- *   - export default async function LedgerAccountsListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Le layout parent contrôle `accounting.read`; la feature partagée charge
+ * le plan courant et transmet les queries organisationnelles à l'API Ledger.
  */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
-}) {
-  await searchParams;
-  return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">ledger-accounts</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
-    </main>
-  );
+import { LedgerAccountsList } from '@/features/ledger/accounts/list';
+
+/** Page organisationnelle des comptes du grand livre. */
+export default function OrganizationLedgerAccountsRoute(): React.JSX.Element {
+  return <LedgerAccountsList scope="organization" />;
 }

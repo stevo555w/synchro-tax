@@ -2,7 +2,8 @@
  * Rôle : Sondes de santé.
  *   - `/health/live` : 200 si le process répond (aucune dépendance externe).
  *   - `/health/ready` : vérifie pool pg, Redis et les 4 services FastAPI.
- *     Renvoie 503 si l'un des checks échoue, avec un JSON détaillé.
+ *     Renvoie 503 si PostgreSQL ou Redis échoue; les services FastAPI
+ *     indisponibles dégradent le statut sans retirer l'API du pool.
  *
  * Dépend de :
  *   - apps/api/src/database/pool.ts (Pool — SELECT 1)
@@ -29,12 +30,12 @@
 import { Controller, Get, Logger, Res } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ApiExcludeController } from '@nestjs/swagger';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import type { Response } from 'express';
 
 import type { AppConfiguration } from '../../config/configuration';
 import { Pool } from '../../database/pool';
-import { Public } from '../decorators/public.decorator';
+import { Public, SkipOptionalSession } from '../decorators/public.decorator';
 import { RedisService } from '../redis/redis.service';
 
 /** Timeout global pour l'ensemble des checks de `/ready`. */
@@ -46,7 +47,7 @@ const FASTAPI_TIMEOUT_MS = 1_500;
 /**
  * Statut global retourné par `/ready`.
  *   - `ok`       : tous les checks sont verts
- *   - `degraded` : au moins un check non critique échoue (non utilisé ici)
+ *   - `degraded` : au moins un service FastAPI non critique échoue
  *   - `down`     : au moins un check critique échoue → 503
  */
 type ReadyStatus = 'ok' | 'degraded' | 'down';
@@ -73,9 +74,11 @@ interface ReadyResponse {
 
 @ApiExcludeController()
 @Public()
+@SkipOptionalSession()
 @Controller('health')
 export class HealthController {
   private readonly logger = new Logger(HealthController.name);
+  private readinessChecksInFlight: Promise<CheckResult[]> | null = null;
 
   constructor(
     private readonly pool: Pool,
@@ -106,18 +109,30 @@ export class HealthController {
   async readiness(
     @Res({ passthrough: true }) res: Response,
   ): Promise<ReadyResponse> {
-    const checks = await Promise.race([
-      this.runAllChecks(),
-      this.timeoutFallback(),
-    ]);
+    const checks = await this.runChecksWithTimeout();
 
     const failed = checks.filter((c) => !c.ok);
-    const status: ReadyStatus = failed.length === 0 ? 'ok' : 'down';
+    const criticalFailed = failed.filter(
+      (check) =>
+        check.name === 'database' ||
+        check.name === 'redis' ||
+        check.name === 'ready-timeout',
+    );
+    const status: ReadyStatus =
+      criticalFailed.length > 0
+        ? 'down'
+        : failed.length > 0
+          ? 'degraded'
+          : 'ok';
 
     if (status === 'down') {
       res.status(503);
       this.logger.warn(
-        `Readiness DOWN : ${failed.map((c) => `${c.name}(${c.error ?? 'ko'})`).join(', ')}`,
+        `Readiness DOWN : ${criticalFailed.map((c) => `${c.name}(${c.error ?? 'ko'})`).join(', ')}`,
+      );
+    } else if (status === 'degraded') {
+      this.logger.warn(
+        `Readiness DEGRADED : ${failed.map((c) => `${c.name}(${c.error ?? 'ko'})`).join(', ')}`,
       );
     }
 
@@ -162,24 +177,55 @@ export class HealthController {
   }
 
   /**
-   * Fallback retourné si le timeout global est atteint.
-   *
-   * Marque tous les checks comme `timeout` — le LB verra 503 et retirera
-   * le pod du pool jusqu'au prochain probe.
+   * Partage les checks readiness déjà en cours afin qu'une dépendance lente
+   * ne provoque pas une nouvelle acquisition à chaque appel de la sonde.
    */
-  private async timeoutFallback(): Promise<CheckResult[]> {
-    return new Promise((resolve) => {
-      setTimeout(() => {
-        resolve([
-          {
-            name: 'ready-timeout',
-            ok: false,
-            duration_ms: READY_TIMEOUT_MS,
-            error: `Readiness checks ont dépassé ${READY_TIMEOUT_MS} ms`,
-          },
-        ]);
-      }, READY_TIMEOUT_MS);
-    });
+  private getReadinessChecks(): Promise<CheckResult[]> {
+    if (this.readinessChecksInFlight) return this.readinessChecksInFlight;
+
+    const checks = this.runAllChecks();
+    this.readinessChecksInFlight = checks;
+    void checks.then(
+      () => {
+        if (this.readinessChecksInFlight === checks) {
+          this.readinessChecksInFlight = null;
+        }
+      },
+      () => {
+        if (this.readinessChecksInFlight === checks) {
+          this.readinessChecksInFlight = null;
+        }
+      },
+    );
+    return checks;
+  }
+
+  /**
+   * Borne le temps de réponse HTTP et libère son timer si les checks
+   * terminent avant l'échéance. Les appels suivants partagent tout check
+   * encore en cours après un timeout.
+   */
+  private async runChecksWithTimeout(): Promise<CheckResult[]> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        this.getReadinessChecks(),
+        new Promise<CheckResult[]>((resolve) => {
+          timeout = setTimeout(() => {
+            resolve([
+              {
+                name: 'ready-timeout',
+                ok: false,
+                duration_ms: READY_TIMEOUT_MS,
+                error: `Readiness checks ont dépassé ${READY_TIMEOUT_MS} ms`,
+              },
+            ]);
+          }, READY_TIMEOUT_MS);
+        }),
+      ]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
   }
 
   /**
@@ -225,8 +271,9 @@ export class HealthController {
     const secret = this.config.get('fastapi.hmacSecret', { infer: true });
     const timestamp = Math.floor(Date.now() / 1000).toString();
     const path = '/health';
+    const bodyHash = createHash('sha256').update('').digest('hex');
     const signature = createHmac('sha256', secret)
-      .update(`GET|${path}|${timestamp}`)
+      .update(`GET|${path}|${timestamp}|${bodyHash}`)
       .digest('hex');
 
     try {

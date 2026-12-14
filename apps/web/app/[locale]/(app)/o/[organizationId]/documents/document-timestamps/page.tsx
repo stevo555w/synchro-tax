@@ -1,33 +1,29 @@
-/**
- * Rôle : Page liste de `document_timestamps`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
- *
- * Dépend de :
- *   - apps/web/features/documents/document-timestamps/columns.tsx
- *   - apps/web/features/documents/document-timestamps/api.ts
- *
- * Ressources DB touchées : document_timestamps
- *
- * À implémenter :
- *   - export default async function DocumentTimestampsListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0016_declarations_advanced
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
+import { DemoDocumentTimestampsPage } from '@/components/documents/demo-document-timestamps';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
+export default async function DocumentTimestampsPage({
+  params,
   searchParams,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ organizationId: string }>;
+  searchParams: Promise<{ q?: string | string[]; verification?: string | string[] }>;
 }) {
-  await searchParams;
+  const [{ organizationId }, query] = await Promise.all([params, searchParams]);
+
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    return <DemoDocumentTimestampsPage organizationId={organizationId} query={query} />;
+  }
+
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">document-timestamps</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+    <main className="mx-auto w-full max-w-5xl px-4 py-10 md:px-6">
+      <section className="border-border bg-card text-card-foreground rounded-2xl border p-6 shadow-sm md:p-8">
+        <p className="text-primary text-sm font-medium">INTÉGRITÉ DES PIÈCES</p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight">Horodatages</h1>
+        <p className="text-muted-foreground mt-2 max-w-2xl text-sm leading-6">
+          Les preuves d’horodatage seront affichées ici lorsque le service de signature et de
+          vérification sera connecté.
+        </p>
+      </section>
     </main>
   );
 }

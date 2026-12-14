@@ -1,33 +1,28 @@
-/**
- * Rôle : Page liste de `documents`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
- *
- * Dépend de :
- *   - apps/web/features/documents/documents/columns.tsx
- *   - apps/web/features/documents/documents/api.ts
- *
- * Ressources DB touchées : documents
- *
- * À implémenter :
- *   - export default async function DocumentsListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0004_accounting
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
+import { DemoDocumentsPage } from '@/components/documents/demo-documents';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
+export default async function DocumentsListPage({
+  params,
   searchParams,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ organizationId: string }>;
+  searchParams: Promise<{
+    q?: string | string[];
+    kind?: string | string[];
+    scan?: string | string[];
+  }>;
 }) {
-  await searchParams;
+  const [{ organizationId }, query] = await Promise.all([params, searchParams]);
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    return <DemoDocumentsPage organizationId={organizationId} query={query} />;
+  }
+
   return (
     <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">documents</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+      <h1 className="text-2xl font-semibold">Documents</h1>
+      <p className="text-muted-foreground mt-2 text-sm">
+        Les documents seront charges depuis le service de stockage securise.
+      </p>
     </main>
   );
 }

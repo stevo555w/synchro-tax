@@ -1,44 +1,134 @@
 /**
- * Rôle : Cas d'usage `scan-result` de la feature documents. Une transaction unique ; erreurs DB traduites ; audit de l'action. Expose execute(ctx, input) qui orchestre le dépôt + les services.
+ * Rôle : appliquer de manière idempotente le résultat antivirus reçu du
+ * callback FastAPI après validation HMAC par `InternalDocumentsController`.
  *
- * Dépend de :
- *   - apps/api/src/features/documents/documents.module.ts
+ * Le use case n'est jamais exposé directement sur une route utilisateur.
+ * Les transitions partent uniquement de `pending`; un callback répété avec
+ * le même statut retourne le résultat existant, tandis qu'un résultat
+ * terminal contradictoire est refusé.
  *
- * Ressources DB touchées : documents, document_links, document_timestamps
+ * Contraintes SQL :
+ *   - `documents_guard` autorise uniquement `scan_status`/`scanned_at`;
+ *   - `documents_scanned_has_date` impose une date hors statut `pending`;
+ *   - aucune ligne supprimée logiquement n'est modifiée.
  *
- * À implémenter :
- *   - async execute(ctx: TenantContext, input: Scan-resultInput): Promise<Scan-resultResult
+ * Dépend de : `../documents/documents.repository.ts`.
+ * Ressources DB touchées : `documents`; audit HTTP produit par l'intercepteur
+ * global uniquement pour les requêtes utilisateur (pas le callback interne).
+ * Migration d'origine : `0004_accounting`, triggers `0010_guards_views`.
  *
- * À respecter :
- *   - Idempotence si l'action peut être rejouée (création, transmission).
- *   - Ne jamais faire confiance à l'input client pour un identifiant.
- *   - Toute transition de statut valide state_transitions en base.
- *
- * Migrations d'origine : 0004_accounting, 0008_payments_links, 0016_declarations_advanced
+ * @module features/documents/use-cases/scan-result.use-case
  */
-import { Injectable } from '@nestjs/common';
 
+import {
+  BadRequestException,
+  ConflictException,
+  InternalServerErrorException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+
+import {
+  DocumentsRepository,
+  type DocumentScanStatus,
+  type DocumentsRow,
+} from '../documents/documents.repository';
+
+/** Résultat terminal reçu après validation du callback interne. */
 export interface ScanResultInput {
-  // TODO: champs d'entrée
+  organizationId: string;
+  documentId: string;
+  status: Exclude<DocumentScanStatus, 'pending'>;
+  scannedAt: Date;
 }
 
+/** État public retourné après application/idempotence du résultat. */
 export interface ScanResultResult {
-  // TODO: champs de sortie
+  documentId: string;
+  scanStatus: Exclude<DocumentScanStatus, 'pending'>;
+  scannedAt: string;
 }
 
-/** Cas d'usage `scan-result` — transaction unique, audit. */
+/**
+ * Cas d'usage de réception du résultat antivirus.
+ */
 @Injectable()
 export class ScanResultUseCase {
   /**
-   * Exécute le cas d'usage.
+   * Injecte le dépôt de documents.
    *
-   * @param _ctx Contexte tenant
-   * @param _input Données d'entrée validées
+   * @param documents Dépôt SQL du module.
    */
-  async execute(
-    _ctx: unknown,
-    _input: ScanResultInput,
-  ): Promise<ScanResultResult> {
-    throw new Error('Not implemented: scan-result');
+  constructor(private readonly documents: DocumentsRepository) {}
+
+  /**
+   * Applique ou rejoue un résultat d'analyse pour l'organisation signée.
+   *
+   * @param input Tenant, document et résultat validés par le contrôleur HMAC.
+   * @returns État antivirus terminal.
+   * @throws NotFoundException si le document n'existe pas dans ce tenant ou
+   *   a été supprimé.
+   * @throws ConflictException si un autre résultat terminal a déjà été écrit.
+   * @throws BadRequestException si la date n'est pas valide.
+   */
+  async execute(input: ScanResultInput): Promise<ScanResultResult> {
+    if (
+      !(input.scannedAt instanceof Date) ||
+      Number.isNaN(input.scannedAt.getTime())
+    ) {
+      throw new BadRequestException('Date de scan invalide.');
+    }
+
+    const updated = await this.documents.setScanResultFromInternal(
+      input.organizationId,
+      {
+        documentId: input.documentId,
+        status: input.status,
+        scannedAt: input.scannedAt,
+      },
+    );
+    if (updated) return this.toResult(updated);
+
+    const existing = await this.documents.findByIdFromInternal(
+      input.organizationId,
+      input.documentId,
+      true,
+    );
+    if (!existing || existing.deleted_at) {
+      throw new NotFoundException({
+        type: 'https://guc.cm/errors/documents.not_found',
+        title: 'Document introuvable',
+        status: 404,
+        detail: 'Le document est absent ou supprimé dans cette organisation.',
+      });
+    }
+    if (existing.scan_status === input.status && existing.scanned_at) {
+      return this.toResult(existing);
+    }
+    throw new ConflictException({
+      type: 'https://guc.cm/errors/documents.scan_result_conflict',
+      title: 'Résultat antivirus déjà enregistré',
+      status: 409,
+      detail: 'Le document possède déjà un résultat d’analyse différent.',
+    });
+  }
+
+  /**
+   * Convertit une ligne DB en réponse stable.
+   *
+   * @param row Ligne terminale dont la date est garantie par CHECK SQL.
+   * @returns Réponse sans clés internes ni organisation.
+   */
+  private toResult(row: DocumentsRow): ScanResultResult {
+    if (row.scan_status === 'pending' || !row.scanned_at) {
+      throw new InternalServerErrorException(
+        'Le dépôt a retourné un résultat de scan non terminal.',
+      );
+    }
+    return {
+      documentId: row.id,
+      scanStatus: row.scan_status,
+      scannedAt: row.scanned_at.toISOString(),
+    };
   }
 }

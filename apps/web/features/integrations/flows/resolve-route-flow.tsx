@@ -4,7 +4,7 @@
  * Rôle : Parcours UI du cas d'usage `resolve-route`.
  *
  * Dépend de :
- *   - apps/web/features/integrations/api/api.ts
+ *   - apps/web/features/integrations/api/index.ts
  *
  * Ressources DB touchées : integration_providers, integration_connections, integration_capability_types, integration_capabilities, integration_routes, integration_health, integration_exchanges, integration_inbound_events
  *

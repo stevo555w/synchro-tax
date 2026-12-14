@@ -1,0 +1,71 @@
+erDiagram
+  catalog_item_attribute_values {
+    uuid catalog_item_id PK
+    uuid attribute_definition_id PK
+    uuid organization_id FK
+  }
+  catalog_item_images {
+    uuid id PK
+    uuid organization_id FK
+    uuid catalog_item_id FK
+  }
+  catalog_items {
+    uuid id PK
+    uuid organization_id FK
+    char currency FK
+    uuid category_id FK
+    text product_type_code FK
+  }
+  organization_product_categories {
+    uuid organization_id PK, FK
+    uuid category_id PK, FK
+    uuid selected_by FK
+  }
+  currencies {
+    char code PK
+  }
+  organizations {
+    uuid id PK
+    char country_code FK
+    char base_currency FK
+    uuid created_by FK
+    uuid closed_by FK
+    uuid tax_authority_id FK
+    uuid tax_centre_id FK
+    uuid account_plan_id FK
+  }
+  product_attribute_definitions {
+    uuid id PK
+    uuid organization_id FK
+  }
+  product_categories {
+    uuid id PK
+    uuid parent_id FK
+  }
+  product_type_suggestions {
+    uuid id PK
+    uuid organization_id FK
+    text suggested_type_code FK
+    uuid created_by FK
+  }
+  product_types {
+    text code PK
+  }
+  users {
+    uuid id PK
+    text locale FK
+  }
+  product_attribute_definitions ||--o{ catalog_item_attribute_values : "attribute_definition_id"
+  catalog_items ||--o{ catalog_item_attribute_values : "catalog_item_id"
+  catalog_items ||--o{ catalog_item_images : "catalog_item_id"
+  organization_product_categories |o--o{ catalog_items : "organization_id + category_id"
+  currencies ||--o{ catalog_items : "currency"
+  organizations ||--o{ catalog_items : "organization_id"
+  product_types |o--o{ catalog_items : "product_type_code"
+  organizations ||--o{ product_attribute_definitions : "organization_id"
+  organizations ||--o{ organization_product_categories : "organization_id"
+  product_categories ||--o{ organization_product_categories : "category_id"
+  product_categories |o--o{ product_categories : "parent_id"
+  users ||--o{ product_type_suggestions : "created_by"
+  organizations ||--o{ product_type_suggestions : "organization_id"
+  product_types |o--o{ product_type_suggestions : "suggested_type_code"

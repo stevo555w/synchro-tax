@@ -64,7 +64,7 @@ import {
 import type { TenantContext } from '../../../database/tenant-context';
 import {
   DEVICE_LIMIT_PER_USER,
-  type DevicePlatform,
+  DeviceResponseDto,
   type HeartbeatDeviceDto,
   type ListDevicesQuery,
   type RegisterDeviceDto,
@@ -77,21 +77,9 @@ import { DevicesRepository, type DeviceRow } from './devices.repository';
 /** Millisecondes dans une journée (pour `ageInDays`). */
 const MS_PER_DAY = 86_400_000;
 
-/**
- * Réponse API d’un device — sans champ sensible.
- */
-export interface DeviceResponse {
-  id: string;
-  platform: DevicePlatform;
-  label: string | null;
-  appVersion: string | null;
-  pushEnabled: boolean;
-  isCurrent: boolean;
-  activeSessionsCount: number;
-  ageInDays: number;
-  createdAt: string;
-  lastSeenAt: string;
-  revokedAt: string | null;
+export interface LoginDeviceResult {
+  deviceId: string | null;
+  isNew: boolean;
 }
 
 @Injectable()
@@ -106,7 +94,8 @@ export class DevicesService {
 
   /**
    * Liste les devices d’un utilisateur avec enrichissement :
-   * `isCurrent`, `activeSessionsCount`, `ageInDays`.
+   * `isCurrent`, `activeSessionsCount`, `ageInDays` et User-Agent de la
+   * session la plus récemment active associée à chaque appareil.
    *
    * @param ctx              Contexte tenant
    * @param userId           UUID de l’utilisateur (typiquement `ctx.userId`)
@@ -119,7 +108,7 @@ export class DevicesService {
     userId: string,
     query: ListDevicesQuery,
     currentSessionId: string | null,
-  ): Promise<DeviceResponse[]> {
+  ): Promise<DeviceResponseDto[]> {
     const [rows, currentDeviceId] = await Promise.all([
       this.repo.listForUser(ctx, userId, {
         includeRevoked: query.includeRevoked,
@@ -148,6 +137,31 @@ export class DevicesService {
   // ENREGISTREMENT
   // ══════════════════════════════════════════════════════════════════════════
 
+  async ensureForLogin(
+    ctx: TenantContext,
+    userId: string,
+    deviceId: string | null,
+  ): Promise<LoginDeviceResult> {
+    if (!deviceId) return { deviceId: null, isNew: false };
+
+    const device = await this.repo.ensureForLogin(ctx, {
+      clientDeviceId: deviceId,
+      userId,
+      platform: 'web',
+      label: null,
+      appVersion: null,
+      pushTokenReference: null,
+      activeLimit: DEVICE_LIMIT_PER_USER,
+    });
+    if (!device) this.throwDeviceLimitReached();
+
+    this.logger.log(
+      `Device ${device.created ? 'créé' : 'reconnu'} au login ` +
+        `(user=${userId}, id=${device.id})`,
+    );
+    return { deviceId: device.id, isNew: device.created };
+  }
+
   /**
    * Enregistre un nouveau device.
    *
@@ -166,21 +180,11 @@ export class DevicesService {
     ctx: TenantContext,
     userId: string,
     dto: RegisterDeviceDto,
-  ): Promise<DeviceResponse> {
+  ): Promise<DeviceResponseDto> {
     // 1. Vérifie la limite AVANT l'INSERT (course acceptée — la limite
     //    peut être dépassée de 1 en cas de POST concurrents).
     const count = await this.repo.countActiveForUser(ctx, userId);
-    if (count >= DEVICE_LIMIT_PER_USER) {
-      throw new ConflictException({
-        type: 'https://guc.cm/errors/auth-device-limit-reached',
-        title: 'Limite d’appareils atteinte',
-        status: 409,
-        detail:
-          `Vous avez déjà ${DEVICE_LIMIT_PER_USER} appareils actifs. ` +
-          'Révoquez un appareil inutilisé avant d’en ajouter un nouveau.',
-        code: 'auth.device_limit_reached',
-      });
-    }
+    this.assertDeviceCapacity(count);
 
     // 2. INSERT.
     const row = await this.repo.create(ctx, {
@@ -198,6 +202,21 @@ export class DevicesService {
     return this.toResponse(row, {
       isCurrent: true, // le client qui appelle POST est nécessairement sur ce device
       activeSessionsCount: 0,
+    });
+  }
+
+  private assertDeviceCapacity(count: number): void {
+    if (count < DEVICE_LIMIT_PER_USER) return;
+
+    this.throwDeviceLimitReached();
+  }
+
+  private throwDeviceLimitReached(): never {
+    throw new ConflictException({
+      type: 'https://guc.cm/errors/auth-device-limit-reached',
+      title: 'Limite d’appareils atteinte',
+      status: 409,
+      code: 'auth.device_limit_reached',
     });
   }
 
@@ -219,7 +238,7 @@ export class DevicesService {
     userId: string,
     id: string,
     dto: UpdateDeviceDto,
-  ): Promise<DeviceResponse> {
+  ): Promise<DeviceResponseDto> {
     const updated = await this.repo.update(ctx, userId, id, {
       label: dto.label,
       appVersion: dto.appVersion,
@@ -263,7 +282,7 @@ export class DevicesService {
     userId: string,
     id: string,
     dto: HeartbeatDeviceDto,
-  ): Promise<DeviceResponse> {
+  ): Promise<DeviceResponseDto> {
     // 1. Charge le device (validation existence + état).
     const current = await this.repo.findByIdForUser(ctx, userId, id);
     if (!current || current.revokedAt) {
@@ -315,7 +334,7 @@ export class DevicesService {
     userId: string,
     id: string,
     dto: RevokeDeviceDto,
-  ): Promise<DeviceResponse> {
+  ): Promise<DeviceResponseDto> {
     const revoked = await this.repo.revoke(ctx, userId, id);
     if (!revoked) {
       throw new NotFoundException({
@@ -418,6 +437,7 @@ export class DevicesService {
    * Mappe `DeviceRow` → `DeviceResponse` en retirant
    * `pushTokenReference` (secret) et en exposant :
    *   - `pushEnabled` (booléen)
+   *   - `userAgent` de la session associée la plus récente, ou `null`
    *   - `isCurrent` (passé en override)
    *   - `activeSessionsCount` (passé en override)
    *   - `ageInDays` (calculé depuis `createdAt`)
@@ -425,7 +445,7 @@ export class DevicesService {
   private toResponse(
     row: DeviceRow,
     overrides: { isCurrent: boolean; activeSessionsCount: number },
-  ): DeviceResponse {
+  ): DeviceResponseDto {
     const ageInDays = Math.floor(
       (Date.now() - row.createdAt.getTime()) / MS_PER_DAY,
     );
@@ -433,6 +453,7 @@ export class DevicesService {
       id: row.id,
       platform: row.platform,
       label: row.label,
+      userAgent: row.userAgent ?? null,
       appVersion: row.appVersion,
       pushEnabled: row.pushTokenReference !== null,
       isCurrent: overrides.isCurrent,

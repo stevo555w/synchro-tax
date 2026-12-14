@@ -1,60 +1,164 @@
 /**
- * Rôle : Contrôleur HTTP de `document_timestamps` sous /v1/organizations/:organizationId/document-timestamps. OpenAPI (Swagger decorators), permissions, idempotence en création, pagination curseur. Traduit les erreurs du service en problem+json RFC 9457.
+ * Rôle : endpoints des preuves d'horodatage qualifié d'un document.
+ *
+ * Routes exposées :
+ *
+ * | Verbe | Route | Permission | Résultat |
+ * |---|---|---|---|
+ * | GET | `/v1/documents/:documentId/timestamps` | `documents.read` | Page des preuves immuables |
+ * | POST | `/v1/documents/:documentId/timestamps` | `documents.write` | Nouvelle preuve TSA |
+ * | POST | `/v1/documents/:documentId/timestamps/:timestampId/verify` | `documents.read` | Vérification cryptographique, première date enregistrée |
+ *
+ * L'organisation vient exclusivement de `@CurrentContext()`. Les mutations
+ * exigent `Idempotency-Key`; vérification n'altère que `verified_at` si elle
+ * n'a jamais été définie. Aucun endpoint UPDATE/DELETE de preuve n'existe.
  *
  * Dépend de :
- *   - apps/api/src/features/documents/document-timestamps/document-timestamps.service.ts
- *   - apps/api/src/common/guards/session.guard.ts
- *   - apps/api/src/common/guards/permissions.guard.ts
- *   - apps/api/src/common/guards/organization.guard.ts
- *   - apps/api/src/common/interceptors/idempotency.interceptor.ts
+ *   - `DocumentTimestampsService`;
+ *   - guards session, organisation et RBAC;
+ *   - Zod, `CurrentContext` et `IdempotencyInterceptor` global.
  *
- * Ressources DB touchées : document_timestamps
+ * Ressources DB touchées : `documents`, `document_timestamps`.
+ * Triggers SQL : `document_timestamps_guard`, FK composite et contrainte
+ * d'unicité `(document_id, authority, stamped_at)`.
+ * Migration d'origine : `0016_declarations_advanced`.
  *
- * À implémenter :
- *   - @Get() list
- *   - @Get(':id') get
- *   - @Post() create
- *   - @Patch(':id') update
- *
- * À respecter :
- *   - Permission lecture : documents.read · écriture : documents.write.
- *   - Documenter OpenAPI via @ApiOperation / @ApiResponse / @ApiTags.
- *   - Ne jamais renvoyer le message PostgreSQL brut au client.
- *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
- *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
- *
- * Migrations d'origine : 0016_declarations_advanced
+ * @module features/documents/document-timestamps/document-timestamps.controller
  */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
-import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
-import { DocumentTimestampsService } from './document-timestamps.service';
-import { SessionGuard } from '../../../common/guards/session.guard';
-import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Headers,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import {
+  ApiCookieAuth,
+  ApiHeader,
+  ApiOperation,
+  ApiParam,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+
+import { CurrentContext } from '../../../common/decorators/current-context.decorator';
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
+import { RequirePermission } from '../../../common/decorators/require-permission.decorator';
 import { OrganizationGuard } from '../../../common/guards/organization.guard';
+import { PermissionsGuard } from '../../../common/guards/permissions.guard';
+import { SessionGuard } from '../../../common/guards/session.guard';
+import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
+import { DOCUMENTS_PERMISSIONS } from '../documents.permissions';
+import { ListDocumentTimestampsQuerySchema } from './document-timestamps.dto';
+import type { ListDocumentTimestampsQuery } from './document-timestamps.dto';
+import { DocumentTimestampsService } from './document-timestamps.service';
 
-/**
- * Contrôleur HTTP de `document_timestamps`.
- * Permissions vérifiées côté serveur (jamais l'UI).
- */
-@ApiTags('documents/document-timestamps')
-@Controller('v1/documents/document-timestamps')
+/** Contrôleur utilisateur des preuves TSA. */
+@ApiTags('documents/timestamps')
+@ApiCookieAuth('sessionCookie')
+@Controller('documents/:documentId/timestamps')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class DocumentTimestampsController {
-  constructor(private readonly svc: DocumentTimestampsService) {}
+  /**
+   * Injecte le service d'horodatage.
+   *
+   * @param service Service métier du sous-module.
+   */
+  constructor(private readonly service: DocumentTimestampsService) {}
 
-  /** Liste paginée. */
+  /**
+   * Liste les preuves TSA du document.
+   *
+   * @param ctx Contexte utilisateur/RLS.
+   * @param documentId UUID du document parent.
+   * @param query Pagination keyset.
+   * @returns Page de preuves avec jetons base64.
+   */
   @Get()
-  @ApiOperation({ summary: 'Liste' })
-  async list(@Query('limit') limit?: string) {
-    return this.svc.list({} as never, Number(limit) || 50);
+  @RequirePermission(DOCUMENTS_PERMISSIONS.DOCUMENTS_READ)
+  @ApiParam({ name: 'documentId', format: 'uuid' })
+  @ApiOperation({ summary: 'Lister les preuves d’horodatage d’un document' })
+  @ApiResponse({ status: 200, description: 'Page de preuves TSA.' })
+  @ApiResponse({ status: 404, description: 'Document introuvable.' })
+  list(
+    @CurrentContext() ctx: RequestContext,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Query(new ZodValidationPipe(ListDocumentTimestampsQuerySchema))
+    query: ListDocumentTimestampsQuery,
+  ) {
+    return this.service.list(ctx, documentId, query);
   }
 
-  /** Détail par ID. */
-  @Get(':id')
-  @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
-    return this.svc.findById({} as never, id);
+  /**
+   * Demande un horodatage qualifié pour le SHA-256 du document sain.
+   *
+   * @param ctx Contexte tenant et trace.
+   * @param documentId UUID de la pièce.
+   * @param idempotencyKey Clé stable exigée pour la mutation.
+   * @returns Preuve TSA enregistrée.
+   */
+  @Post()
+  @RequirePermission(DOCUMENTS_PERMISSIONS.DOCUMENTS_WRITE)
+  @ApiParam({ name: 'documentId', format: 'uuid' })
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiOperation({
+    summary: 'Demander un nouvel horodatage qualifié',
+    description:
+      'Le document doit être actif et marqué clean. Le fichier ne quitte pas le stockage; seul son SHA-256 est envoyé au service TSA.',
+  })
+  @ApiResponse({ status: 201, description: 'Preuve TSA créée.' })
+  @ApiResponse({ status: 409, description: 'Document non analysé.' })
+  @ApiResponse({ status: 502, description: 'Service TSA indisponible.' })
+  create(
+    @CurrentContext() ctx: RequestContext,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+  ) {
+    if (!idempotencyKey) {
+      throw new BadRequestException('Idempotency-Key est obligatoire.');
+    }
+    return this.service.create(ctx, documentId, idempotencyKey);
+  }
+
+  /**
+   * Vérifie le jeton et note la première vérification si elle est valide.
+   *
+   * @param ctx Contexte tenant et trace.
+   * @param documentId UUID du document parent.
+   * @param timestampId UUID de la preuve à vérifier.
+   * @param idempotencyKey Clé stable exigée par l'intercepteur global.
+   * @returns Résultat positif et date vérifiée.
+   */
+  @Post(':timestampId/verify')
+  @RequirePermission(DOCUMENTS_PERMISSIONS.DOCUMENTS_READ)
+  @ApiParam({ name: 'documentId', format: 'uuid' })
+  @ApiParam({ name: 'timestampId', format: 'uuid' })
+  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiOperation({
+    summary: 'Vérifier cryptographiquement une preuve TSA',
+    description:
+      'Enregistre `verified_at` uniquement lors de la première vérification réussie.',
+  })
+  @ApiResponse({ status: 201, description: 'Jeton vérifié.' })
+  @ApiResponse({
+    status: 422,
+    description: 'Jeton invalide auprès de l’autorité.',
+  })
+  @ApiResponse({ status: 404, description: 'Document ou preuve introuvable.' })
+  verify(
+    @CurrentContext() ctx: RequestContext,
+    @Param('documentId', ParseUUIDPipe) documentId: string,
+    @Param('timestampId', ParseUUIDPipe) timestampId: string,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
+  ) {
+    if (!idempotencyKey) {
+      throw new BadRequestException('Idempotency-Key est obligatoire.');
+    }
+    return this.service.verify(ctx, documentId, timestampId, idempotencyKey);
   }
 }

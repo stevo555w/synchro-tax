@@ -1,61 +1,90 @@
 /**
- * Rôle : Règles d'application de `account_transactions` : autorisation, mapping DTO ↔ Row, appel du dépôt, publication d'audit. Les transitions de statut passent OBLIGATOIREMENT par les cas d'usage de treasury/use-cases/. Ne fait aucun SQL — toute requête est déléguée au dépôt.
+ * Rôle : couche applicative de lecture et de création de
+ * `account_transactions`.
  *
- * Dépend de :
- *   - apps/api/src/features/treasury/account-transactions/account-transactions.repository.ts
- *   - apps/api/src/features/treasury/account-transactions/account-transactions.dto.ts
- *   - apps/api/src/common/interceptors/audit.interceptor.ts
+ * Le service ne contient pas de SQL. Il délègue chaque opération au
+ * repository tenant-aware, transforme l'absence de row en 404 uniforme et
+ * conserve les exceptions de contrainte/outillage remontées par le dépôt.
  *
- * Ressources DB touchées : account_transactions
+ * Les workflows `match`, `ignore`, `reopen` restent des use-cases dédiés
+ * afin d'orchestrer le dépôt, le service de rapprochement FastAPI et les
+ * gardes métier sans transformer ce service en agrégat SQL. L'organisation
+ * n'est jamais reçue d'un paramètre URL : le contexte tenant validé par les
+ * guards est transmis au dépôt.
  *
- * À implémenter :
- *   - findById(ctx: TenantContext, id: string): Promise<AccountTransactionsRow | null>
- *   - list(ctx: TenantContext, query: ListAccountTransactionsQuery): Promise<AccountTransactionsRow[]>
- *   - create(ctx: TenantContext, dto: CreateAccountTransactionsDto): Promise<AccountTransactionsRow>
- *   - update(ctx: TenantContext, id: string, dto: UpdateAccountTransactionsDto): Promise<AccountTransactionsRow>
- *   - delete(ctx: TenantContext, id: string): Promise<void>
- *
- * À respecter :
- *   - Vérifier la permission AVANT toute opération (PermissionsGuard).
- *   - Toute écriture doit produire une ligne audit_events.
- *   - Ne jamais écrire le statut directement : utiliser un cas d'usage dédié.
- *   - Injecter le repository via constructor(private readonly repo: ...).
- *   - Erreurs métier : throw new ConflictException() / NotFoundException() / BadRequestException().
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Dépendances : `AccountTransactionsRepository`, `RequestContext`.
+ * Ressources DB : `account_transactions`.
+ * Migrations : `0017_treasury_ledger`, `0021_rls_supabase_hardening`.
  */
 import { Injectable, NotFoundException } from '@nestjs/common';
 
-import {
-  AccountTransactionsRepository,
-  AccountTransactionsRow,
-} from './account-transactions.repository';
-import type { TenantContext } from '../../../database/tenant-context';
+import type { TreasuryContext } from '../treasury.types';
+import type {
+  AccountTransactionResponseDto,
+  AccountTransactionsPageResponseDto,
+  CreateAccountTransactionsDto,
+  ListAccountTransactionsQuery,
+} from './account-transactions.dto';
+import { AccountTransactionsRepository } from './account-transactions.repository';
 
 /**
- * Service métier de `account_transactions`.
- * Vérifie les permissions, mappe les DTO, appelle le dépôt.
+ * Couche applicative de consultation et de saisie des mouvements Treasury.
  */
 @Injectable()
 export class AccountTransactionsService {
+  /**
+   * Construit la façade des mouvements de trésorerie.
+   *
+   * @param repo Dépôt tenant-aware responsable des requêtes SQL.
+   */
   constructor(private readonly repo: AccountTransactionsRepository) {}
 
   /**
-   * Retourne une ligne par ID, ou lance NotFoundException.
+   * Recherche un mouvement dans l'organisation portée par le contexte.
+   *
+   * @param ctx Contexte Treasury validé.
+   * @param id UUID du mouvement.
+   * @returns Le mouvement trouvé.
+   * @throws NotFoundException si le mouvement n'existe pas dans ce tenant.
    */
   async findById(
-    ctx: TenantContext,
+    ctx: TreasuryContext,
     id: string,
-  ): Promise<AccountTransactionsRow> {
+  ): Promise<AccountTransactionResponseDto> {
     const row = await this.repo.findById(ctx, id);
-    if (!row) throw new NotFoundException();
+    if (!row) throw new NotFoundException('Mouvement introuvable.');
     return row;
   }
 
-  /** Liste paginée. */
-  list(ctx: TenantContext, limit?: number) {
-    return this.repo.list(ctx, limit);
+  /**
+   * Liste les mouvements de l'organisation courante avec les filtres fournis.
+   *
+   * @param ctx Contexte Treasury validé.
+   * @param query Filtres et paramètres de pagination.
+   * @returns Les lignes de la page et le curseur suivant, le cas échéant.
+   */
+  async list(
+    ctx: TreasuryContext,
+    query: ListAccountTransactionsQuery,
+  ): Promise<AccountTransactionsPageResponseDto> {
+    const { rows, nextCursor } = await this.repo.list(ctx, query);
+    return { items: rows, nextCursor };
   }
 
-  // TODO: create/update/delete si exposés
+  /**
+   * Enregistre un mouvement manuel non rapproché.
+   *
+   * Le repository contrôle le compte financier, la devise et la date
+   * d'ouverture avant insertion.
+   *
+   * @param ctx Contexte Treasury validé.
+   * @param input Données validées par `CreateAccountTransactionsSchema`.
+   * @returns Le mouvement persisté.
+   */
+  create(
+    ctx: TreasuryContext,
+    input: CreateAccountTransactionsDto,
+  ): Promise<AccountTransactionResponseDto> {
+    return this.repo.create(ctx, input);
+  }
 }

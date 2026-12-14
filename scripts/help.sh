@@ -81,6 +81,7 @@ h "🔧 CONTRATS API"
 c "pnpm contracts:generate"   "Exporter OpenAPI depuis l'API"
 c "pnpm contracts:update"     "Régénérer les types TS"
 c "pnpm contracts:all"        "Les deux à la suite"
+c "pnpm contracts:check"      "Vérifier la conformité des contrats"
 
 
 h "🛠️  UTILITAIRES"

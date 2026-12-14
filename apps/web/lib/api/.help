@@ -1,0 +1,14 @@
+Où fetcher.ts sera utilisé
+
+Browser-only — il wrappe httpRequest de client.ts et ajoute du retry. Il remplace httpRequest dans les contextes où la résilience réseau est critique :
+Contexte	Pourquoi retryRequest
+hooks/use-polling.ts — refresh périodique	Background sync, glitch réseau ⇒ re-tentative silencieuse
+hooks/use-api-mutation.ts — form submissions	Réseau qui tombe pendant un POST ⇒ retry avec idempotency-key préservée (pas de duplicate)
+hooks/use-server-action.ts — wrapper Server Action	Résilience sur les actions mutatives serveur
+app/[locale]/(app)/error.tsx — bouton « Réessayer »	Retry explicite post-error avec feedback onRetry
+features/*/hooks/* — refresh manuel	refreshAll() après reconnect, backoff
+hooks/use-api-query.ts — query hors React Query	Retry isolé, sans React Query
+
+⚠️ PAS dans React Query — useQuery({ queryFn }) a son propre retry (retry: 2 config). Mélanger les deux = double-retry = latence multipliée. React Query utilise httpRequest directement ; retryRequest est pour les contextes hors React Query.
+
+⚠️ Browser-only — dépend de client.ts (credentials: 'include'). Pas d'équivalent serveur pour l'instant (server-side retry = hors scope V1, server.ts reste 1-request).

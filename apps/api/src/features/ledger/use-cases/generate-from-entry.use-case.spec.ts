@@ -1,26 +1,95 @@
 /**
- * Rôle : Tests du cas d'usage `generate-from-entry`. Nominal, refus permission, cas limites (statut incomplet, preuve manquante, conflit de version), erreurs DB traduites (23505, 23503, 55000 si verrou).
+ * Spécification du pont d'application entre Accounting et le grand livre.
  *
- * Dépend de :
- *   - apps/api/src/features/ledger/use-cases/generate-from-entry.use-case.ts
+ * Vérifie la délégation tenant-scoped du posting, l'appel d'audit avec les
+ * identifiants retournés par le dépôt, le garde-fou de contexte et l'arrêt du
+ * flux lorsqu'une erreur de comptabilisation survient. Le repository est
+ * mocké : les tests d'intégration de `JournalEntriesRepository` couvrent
+ * l'écriture en partie double et les transactions PostgreSQL.
  *
- * Ressources DB touchées : account_plans, ledger_accounts, accounting_category_accounts, journals, journal_entries, journal_lines
+ * Dépendances :
+ *   - `GenerateFromEntryUseCase`;
+ *   - `JournalEntriesRepository` remplacé par deux fonctions espionnées;
+ *   - `RequestContext` synthétique.
  *
- * À implémenter :
- *   - describe('Generate-from-entryUseCase', () => ...)
- *   - it('exécute dans une seule transaction')
- *   - it('refuse sans permission')
- *   - it('traduit les erreurs de contrainte')
- *
- * À respecter :
- *   - Repository mocké, aucune connexion DB.
- *   - Vérifier qu'aucune mutation partielle n'est possible en cas d'erreur.
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Ressources DB touchées : aucune.
+ * Outil : Vitest.
  */
-import { describe, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
-/** Tests generate-from-entry.use-case.spec. */
-describe('generate-from-entry.use-case.spec', () => {
-  it.todo('à implémenter selon le rôle ci-dessus');
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
+import { GenerateFromEntryUseCase } from './generate-from-entry.use-case';
+
+const ctx = {
+  userId: '22222222-2222-4222-8222-222222222222',
+  organizationId: '11111111-1111-4111-8111-111111111111',
+  organizationIds: ['11111111-1111-4111-8111-111111111111'],
+  correlationId: 'corr-id',
+} as RequestContext;
+
+describe('GenerateFromEntryUseCase', () => {
+  it('comptabilise la source puis audite les identifiants retournés', async () => {
+    const result = {
+      id: 'entry-id',
+      journalEntryId: 'journal-entry-id',
+    };
+    const repository = {
+      postAccountingEntryToLedger: vi.fn().mockResolvedValue(result),
+      auditAccountingEntryPosted: vi.fn().mockResolvedValue(undefined),
+    };
+    const useCase = new GenerateFromEntryUseCase(repository as never);
+
+    await expect(
+      useCase.execute(ctx, { accountingEntryId: 'entry-id' }),
+    ).resolves.toBe(result);
+    expect(repository.postAccountingEntryToLedger).toHaveBeenCalledWith(
+      ctx,
+      ctx.organizationId,
+      ctx.userId,
+      'entry-id',
+    );
+    expect(repository.auditAccountingEntryPosted).toHaveBeenCalledWith(
+      ctx,
+      ctx.organizationId,
+      ctx.userId,
+      ctx.correlationId,
+      'entry-id',
+      'journal-entry-id',
+    );
+  });
+
+  it('exige un utilisateur et un tenant avant tout appel au repository', async () => {
+    const repository = {
+      postAccountingEntryToLedger: vi.fn(),
+      auditAccountingEntryPosted: vi.fn(),
+    };
+    const useCase = new GenerateFromEntryUseCase(repository as never);
+
+    await expect(
+      useCase.execute(
+        { ...ctx, organizationId: null } as unknown as RequestContext,
+        { accountingEntryId: 'entry-id' },
+      ),
+    ).rejects.toMatchObject({ status: 500 });
+    await expect(
+      useCase.execute({ ...ctx, userId: null } as unknown as RequestContext, {
+        accountingEntryId: 'entry-id',
+      }),
+    ).rejects.toMatchObject({ status: 500 });
+    expect(repository.postAccountingEntryToLedger).not.toHaveBeenCalled();
+  });
+
+  it('ne lance pas l’audit si la comptabilisation échoue', async () => {
+    const failure = new Error('période comptable fermée');
+    const repository = {
+      postAccountingEntryToLedger: vi.fn().mockRejectedValue(failure),
+      auditAccountingEntryPosted: vi.fn(),
+    };
+    const useCase = new GenerateFromEntryUseCase(repository as never);
+
+    await expect(
+      useCase.execute(ctx, { accountingEntryId: 'entry-id' }),
+    ).rejects.toBe(failure);
+    expect(repository.auditAccountingEntryPosted).not.toHaveBeenCalled();
+  });
 });

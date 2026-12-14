@@ -37,17 +37,28 @@ function DialogOverlay({ className, ...props }: DialogPrimitive.Backdrop.Props) 
   );
 }
 
+/**
+ * Affiche le contenu modal dans un portail, avec un overlay personnalisable.
+ *
+ * @param props Props de la popup Base UI, contenu, bouton de fermeture et
+ *              classes additionnelles de l'overlay.
+ * @returns La popup modale et son arrière-plan.
+ */
 function DialogContent({
   className,
+  overlayClassName,
   children,
   showCloseButton = true,
   ...props
 }: DialogPrimitive.Popup.Props & {
+  /** Affiche le bouton de fermeture intégré (activé par défaut). */
   showCloseButton?: boolean;
+  /** Classes Tailwind ajoutées à l'overlay, notamment pour le flou. */
+  overlayClassName?: string;
 }) {
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(

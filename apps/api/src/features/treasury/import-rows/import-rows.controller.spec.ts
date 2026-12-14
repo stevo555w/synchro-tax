@@ -1,31 +1,54 @@
 /**
- * Rôle : Tests de contrat du contrôleur `import_rows`. Vérifie : accès autorisé, refus sans permission (403), isolation entre organisations (404 pour autre org), traduction des codes PostgreSQL (23505→409, 23503→422). Mocks des guards via TestingModule.overrideGuard.
+ * Tests du contrat HTTP du sous-module `import-rows`.
  *
- * Dépend de :
- *   - apps/api/src/features/treasury/import-rows/import-rows.controller.ts
- *
- * Ressources DB touchées : import_rows
- *
- * À implémenter :
- *   - describe('ImportRowsController', () => ...)
- *   - it('refuse sans session (401)')
- *   - it('refuse sans permission (403)')
- *   - it('liste les lignes de l\'organisation courante')
- *   - it('ne renvoie pas les lignes d\'une autre organisation (404)')
- *   - it('traduit 23505 (unique) en 409')
- *   - it('traduit 23503 (fk) en 422')
- *   - it('accepte une clé Idempotency-Key et dédoublonne')
- *
- * À respecter :
- *   - TestingModule avec overrideGuard(SessionGuard) et overrideGuard(PermissionsGuard).
- *   - Base de test seedée via withTenant + fixtures partagées.
- *   - Ne jamais dépendre d'un vrai réseau (mock fetch si intégration).
- *
- * Migrations d'origine : 0017_treasury_ledger
+ * Vérifie le préfixe de route, la propagation du contexte organisationnel et
+ * l'enveloppe paginée des lignes bornées au lot demandé. Le service métier est
+ * simulé.
  */
-import { describe, it } from 'vitest';
+import { PATH_METADATA } from '@nestjs/common/constants';
+import { describe, expect, it, vi } from 'vitest';
 
-/** Tests import-rows.controller.spec. */
-describe('import-rows.controller.spec', () => {
-  it.todo('à implémenter selon le rôle ci-dessus');
+import type { RequestContext } from '../../../common/decorators/current-context.decorator';
+import type { ImportRowsService } from './import-rows.service';
+import { ImportRowsController } from './import-rows.controller';
+
+/**
+ * Contexte de requête simulant une session valide dans l'organisation active.
+ */
+const ctx: RequestContext = {
+  userId: 'user-id',
+  organizationIds: ['organization-id'],
+  organizationId: 'organization-id',
+  permissions: new Set(['accounting.read']),
+  user: null,
+  sessionId: 'session-id',
+  membershipId: 'membership-id',
+  correlationId: 'correlation-id',
+  rateLimitPolicy: null,
+};
+
+describe('ImportRowsController', () => {
+  it('expose les lignes sous le préfixe du module, sans organisation dans le chemin', () => {
+    expect(Reflect.getMetadata(PATH_METADATA, ImportRowsController)).toBe(
+      'treasury/import-rows',
+    );
+  });
+
+  it('liste les lignes uniquement pour le lot sélectionné', async () => {
+    const page = { rows: [{ id: '17', status: 'accepted' }], nextCursor: null };
+    const service = { list: vi.fn().mockResolvedValue(page) };
+    const controller = new ImportRowsController(
+      service as unknown as ImportRowsService,
+    );
+    const query = { batchId: 'batch-id', limit: 50 };
+
+    await expect(controller.list(ctx, query)).resolves.toEqual({
+      items: page.rows,
+      nextCursor: null,
+    });
+    expect(service.list).toHaveBeenCalledWith(
+      expect.objectContaining({ organizationId: 'organization-id' }),
+      query,
+    );
+  });
 });

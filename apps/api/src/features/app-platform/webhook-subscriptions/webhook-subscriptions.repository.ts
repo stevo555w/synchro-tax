@@ -33,11 +33,36 @@ import type { TenantContext } from '../../../database/tenant-context';
 export interface WebhookSubscriptionsRow {
   id: string;
   organization_id: string;
-  created_at: string;
-  updated_at: string;
-  row_version: number;
-  // TODO: colonnes métier
+  installation_id: string | null;
+  topic: string;
+  endpoint_url: string;
+  api_version: string;
+  is_active: boolean;
+  failure_threshold: number;
+  consecutive_failures: number;
+  disabled_at: Date | null;
+  disabled_reason: string | null;
+  created_at: Date;
 }
+
+/**
+ * Colonnes exposables des abonnements. `secret_reference` est volontairement
+ * exclu : la référence Vault est une donnée interne, jamais une réponse API.
+ */
+const SELECT_COLUMNS = `
+  id,
+  organization_id,
+  installation_id,
+  topic,
+  endpoint_url,
+  api_version,
+  is_active,
+  failure_threshold,
+  consecutive_failures,
+  disabled_at,
+  disabled_reason,
+  created_at
+`;
 
 /**
  * Dépôt SQL de la table `webhook_subscriptions`.
@@ -67,7 +92,9 @@ export class WebhookSubscriptionsRepository extends SqlRepository {
   ): Promise<WebhookSubscriptionsRow | null> {
     return this.queryOne<WebhookSubscriptionsRow>(
       ctx,
-      'SELECT * FROM webhook_subscriptions WHERE id = $1',
+      `SELECT ${SELECT_COLUMNS}
+         FROM webhook_subscriptions
+        WHERE id = $1`,
       [id],
     );
   }
@@ -84,7 +111,10 @@ export class WebhookSubscriptionsRepository extends SqlRepository {
   ): Promise<WebhookSubscriptionsRow[]> {
     return this.query<WebhookSubscriptionsRow>(
       ctx,
-      'SELECT * FROM webhook_subscriptions ORDER BY created_at DESC, id DESC LIMIT $1',
+      `SELECT ${SELECT_COLUMNS}
+         FROM webhook_subscriptions
+        ORDER BY created_at DESC, id DESC
+        LIMIT $1`,
       [Math.min(Math.max(limit, 1), 200)],
     );
   }

@@ -53,7 +53,7 @@ export const ListMarketplaceQuerySchema = z
       .transform((v) => v === true || v === 'true')
       .default(false),
     search: z.string().trim().min(1).max(100).optional(),
-    cursor: z.string().uuid().optional(),
+    cursor: z.uuid().optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
   })
   .strict();
@@ -355,7 +355,8 @@ FILES["apps/api/src/features/marketplace/marketplace.controller.ts"] = r'''
  * Migration d'origine : 0024
  */
 
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Controller, Get, Param,
+ParseUUIDPipe, Query } from '@nestjs/common';
 import {
   ApiOperation,
   ApiParam,
@@ -377,7 +378,7 @@ import { MarketplaceService } from './marketplace.service';
 const ANON_CTX: TenantContext = { userId: null, organizationIds: [] };
 
 @ApiTags('marketplace')
-@Controller('v1/marketplace')
+@Controller('marketplace')
 export class MarketplaceController {
   constructor(private readonly marketplace: MarketplaceService) {}
 
@@ -460,7 +461,7 @@ export class MarketplaceModule {}
 # BACKEND — MES ORGANISATIONS (agrégat staff + client/fournisseur)
 # ══════════════════════════════════════════════════════════════════════════════
 
-FILES["apps/api/src/features/organizations/my-organizations/my-organizations.dto.ts"] = r'''
+FILES["apps/api/src/features/organizations/organizations/organizations.dto.ts"] = r'''
 /**
  * Rôle : DTOs de la vue « mes organisations ». Agrège les deux natures
  * d'appartenance :
@@ -498,7 +499,7 @@ export class ListMyOrganizationsResponseDto {
 '''
 
 
-FILES["apps/api/src/features/organizations/my-organizations/my-organizations.repository.ts"] = r'''
+FILES["apps/api/src/features/organizations/organizations/organizations.repository.ts"] = r'''
 /**
  * Rôle : Dépôt SQL de la vue « mes organisations ». Deux SELECT agrégés par
  * UNION ALL.
@@ -516,7 +517,7 @@ import { Injectable } from '@nestjs/common';
 import { SqlRepository } from '../../../database/sql-repository';
 import { TenantContextRunner } from '../../../database/tenant-context';
 import type { TenantContext } from '../../../database/tenant-context';
-import type { MyOrganizationKind } from './my-organizations.dto';
+import type { MyOrganizationKind } from './organizations.dto';
 
 export interface MyOrganizationRow {
   id: string;
@@ -593,7 +594,7 @@ export class MyOrganizationsRepository extends SqlRepository {
 '''
 
 
-FILES["apps/api/src/features/organizations/my-organizations/my-organizations.service.ts"] = r'''
+FILES["apps/api/src/features/organizations/organizations/organizations.service.ts"] = r'''
 /**
  * Rôle : Agrégat « mes organisations » — projection + sérialisation.
  *
@@ -605,8 +606,8 @@ import type { TenantContext } from '../../../database/tenant-context';
 import type {
   ListMyOrganizationsResponseDto,
   MyOrganizationItemDto,
-} from './my-organizations.dto';
-import { MyOrganizationsRepository } from './my-organizations.repository';
+} from './organizations.dto';
+import { MyOrganizationsRepository } from './organizations.repository';
 
 @Injectable()
 export class MyOrganizationsService {
@@ -646,7 +647,7 @@ export class MyOrganizationsService {
 '''
 
 
-FILES["apps/api/src/features/organizations/my-organizations/my-organizations.controller.ts"] = r'''
+FILES["apps/api/src/features/organizations/organizations/organizations.controller.ts"] = r'''
 /**
  * Rôle : Endpoint self-service `GET /v1/me/organizations`.
  *
@@ -665,12 +666,12 @@ import {
 } from '../../../common/decorators/current-context.decorator';
 import {
   ListMyOrganizationsResponseDto,
-} from './my-organizations.dto';
-import { MyOrganizationsService } from './my-organizations.service';
+} from './organizations.dto';
+import { MyOrganizationsService } from './organizations.service';
 
 @ApiTags('me/organizations')
 @ApiCookieAuth('sessionCookie')
-@Controller('v1/me/organizations')
+@Controller('me/organizations')
 export class MyOrganizationsController {
   constructor(private readonly svc: MyOrganizationsService) {}
 
@@ -1756,87 +1757,6 @@ export default function BrandingPage({ params }: Props) {
 '''
 
 
-FILES["apps/web/app/[locale]/(app)/o/[organizationId]/settings/marketplace/page.tsx"] = r'''
-/**
- * Rôle : Publier / dépublier l'organisation sur la marketplace, choisir la
- * mise en avant et l'ordre d'affichage.
- *
- * Client Component.
- *
- * Migration d'origine : 0024
- */
-
-'use client';
-
-import { useState } from 'react';
-import { publishMarketplace } from '@/features/organizations/branding/api';
-
-interface Props {
-  params: { locale: string; organizationId: string };
-}
-
-export default function MarketplaceSettingsPage({ params }: Props) {
-  const [publish, setPublish] = useState(false);
-  const [featured, setFeatured] = useState(false);
-  const [sortOrder, setSortOrder] = useState(0);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setSaving(true);
-    setError(null);
-    try {
-      await publishMarketplace(params.organizationId, {
-        publish,
-        isFeatured: featured,
-        sortOrder,
-      });
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="container mx-auto max-w-2xl px-4 py-10">
-      <h1 className="mb-6 text-2xl font-bold">Marketplace</h1>
-      <form onSubmit={submit} className="space-y-4">
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} />
-          <span>Publier sur la marketplace publique</span>
-        </label>
-        <label className="flex items-center gap-2">
-          <input type="checkbox" checked={featured} onChange={(e) => setFeatured(e.target.checked)} />
-          <span>Mettre en avant (affichage prioritaire)</span>
-        </label>
-        <label className="block">
-          <span className="text-sm font-medium">Ordre d&apos;affichage</span>
-          <input
-            type="number"
-            min={0}
-            max={32767}
-            value={sortOrder}
-            onChange={(e) => setSortOrder(Number(e.target.value))}
-            className="mt-1 w-32 rounded-md border p-2"
-          />
-        </label>
-        {error && <p className="text-sm text-red-600">{error}</p>}
-        <button
-          type="submit"
-          disabled={saving}
-          className="rounded-md bg-primary px-4 py-2 text-primary-foreground disabled:opacity-50"
-        >
-          {saving ? 'Enregistrement…' : 'Enregistrer'}
-        </button>
-      </form>
-    </div>
-  );
-}
-'''
-
-
 FILES["apps/web/app/[locale]/(app)/invitations/[token]/page.tsx"] = r'''
 /**
  * Rôle : Page d'acceptation d'une invitation (staff, client ou fournisseur).
@@ -2175,12 +2095,12 @@ K. i18n — clés d'erreur (à ajouter)
 
 L. Vérification :
    pnpm --filter api typecheck
-   pnpm --filter api test -- marketplace my-organizations invitations
+   pnpm --filter api test -- marketplace organizations invitations
    pnpm --filter web typecheck
    pnpm db:refresh   (doit rester 24/24 PASS)
 
 === Résumé ===
-Backend créés : 12 fichiers (marketplace, my-organizations, use-cases)
+Backend créés : 12 fichiers (marketplace, organizations, use-cases)
 Frontend créés : 12 fichiers (pages + api clients + proxy)
 Deltas manuels : 12 points (A → L)
 """.replace("{{", "{").replace("}}", "}"))

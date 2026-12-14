@@ -16,20 +16,32 @@
  *
  * Migrations d'origine : 0017_treasury_ledger
  */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
+import { notFound } from 'next/navigation';
+
+import { DemoAccountTransactionDetail } from '@/components/treasury/demo-treasury';
+import { demoAccountTransactions } from '@/features/treasury/demo-data';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
 export default async function DetailPage({
   params,
 }: {
   params: Promise<{ locale: string; organizationId?: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { id, organizationId } = await params;
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    const transaction = demoAccountTransactions.find((item) => item.id === id);
+    if (!transaction) notFound();
+    return (
+      <DemoAccountTransactionDetail transaction={transaction} organizationId={organizationId} />
+    );
+  }
+
   return (
     <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
+      <h1 className="text-2xl font-semibold">Détail du mouvement</h1>
+      <p className="text-muted-foreground text-sm">
+        Le mouvement réel sera chargé depuis le service de trésorerie.
+      </p>
     </main>
   );
 }

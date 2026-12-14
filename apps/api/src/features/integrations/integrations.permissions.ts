@@ -1,15 +1,16 @@
 /**
- * Rôle : Catalogue des permissions de integrations. Les codes DOIVENT exister dans database/seeds/reference/001_reference_data.sql. Ne jamais créer une permission ad hoc hors seed — ajouter la migration de seed correspondante.
+ * Rôle : Catalogue historique des permissions de integrations.
+ *
+ * Attention : les valeurs actuelles `integrations.read` et `integrations.write` doivent être
+ * réconciliées avec les permissions effectivement seedées avant activation des contrôleurs.
+ * Le seed fournit `integrations.manage` pour l’organisation et `platform.manage_integrations`
+ * pour l’administration plateforme. Ne pas enregistrer les contrôleurs tant que décorateurs,
+ * guards et seeds ne sont pas alignés; voir `features/integrations/README.md`.
  *
  * Ressources DB touchées : permissions, role_permissions
  *
- * À implémenter :
- *   - export const INTEGRATIONS_PERMISSIONS = { READ: ..., WRITE: ... } as const
- *
- * À respecter :
- *   - Ne jamais créer une permission ad hoc hors seed.
- *
- * Migrations d'origine : 0003_organizations_access
+ * La modification des constantes et du seed est volontairement différée; ne pas créer de
+ * permission ad hoc. Migration de référence : 0003_organizations_access.
  */
 /** Catalogue des permissions de la feature integrations. */
 export const INTEGRATIONS_PERMISSIONS = {

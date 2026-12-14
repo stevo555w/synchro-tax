@@ -8,7 +8,7 @@ export DATABASE_URL
 echo "──── 1/9 · Réinitialisation de la base jetable ────"
 "$ROOT/scripts/reset_local.sh"
 
-echo "──── 2/9 · Application des 22 migrations ────"
+echo "──── 2/9 · Application des 26 migrations ────"
 "$ROOT/scripts/db.sh" up
 
 echo "──── 3/9 · Régénération et application des commentaires ────"
@@ -40,7 +40,7 @@ python3 "$ROOT/scripts/annotate_migrations.py"
 echo "──── 6/9 · Régénération des retours arrière ────"
 python3 "$ROOT/scripts/generate_down.py"
 
-echo "──── 7/9 · Vérification des 22 retours arrière ────"
+echo "──── 7/9 · Vérification des 26 retours arrière ────"
 "$ROOT/scripts/verify_rollbacks.sh"
 
 # verify_rollbacks laisse volontairement le schéma public vide après sa vérification.

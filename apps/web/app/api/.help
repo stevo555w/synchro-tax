@@ -94,7 +94,7 @@ apps/api/src/features/*/*/  ← tous les controllers
 Chaque controller généré par le manifeste a cette forme :
 
 ```typescript
-@Controller('v1/<feature>/<table>')
+@Controller('<feature>/<table>')
 @UseGuards(SessionGuard, PermissionsGuard)
 export class InvoicesController {
   @Get() list(...)           // GET  /v1/invoicing/invoices

@@ -30,11 +30,6 @@ erDiagram
     uuid user_id FK
     uuid invited_by FK
   }
-  catalog_items {
-    uuid id PK
-    uuid organization_id FK
-    char currency FK
-  }
   countries {
     char code PK
     char default_currency FK
@@ -124,6 +119,7 @@ erDiagram
     char country_code FK
     char base_currency FK
     uuid created_by FK
+    uuid closed_by FK
     uuid tax_authority_id FK
     uuid tax_centre_id FK
     uuid account_plan_id FK
@@ -159,8 +155,6 @@ erDiagram
   organizations ||--o{ business_parties : "organization_id"
   identifier_schemes |o--o{ business_parties : "tax_identifier_scheme"
   users |o--o{ business_parties : "user_id"
-  currencies ||--o{ catalog_items : "currency"
-  organizations ||--o{ catalog_items : "organization_id"
   accounting_entries |o--o{ document_links : "accounting_entry_id"
   declaration_cases |o--o{ document_links : "declaration_case_id"
   documents ||--o{ document_links : "document_id"

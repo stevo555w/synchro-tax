@@ -23,11 +23,19 @@
  *   - Ne jamais renvoyer le message PostgreSQL brut au client.
  *   - @Post() exige Idempotency-Key (via IdempotencyInterceptor).
  *   - Pagination : ?limit=50&cursor=xxx, max 200.
- *   - Le organizationId est extrait du path via @Param, jamais du body.
+ *   - Le organizationId est extrait du path via @Param,
+ParseUUIDPipe, jamais du body.
  *
  * Migrations d'origine : 0020_app_platform
  */
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiTags, ApiOperation } from '@nestjs/swagger';
 
 import { ApiRateLimitPoliciesService } from './api-rate-limit-policies.service';
@@ -40,7 +48,7 @@ import { OrganizationGuard } from '../../../common/guards/organization.guard';
  * Permissions vérifiées côté serveur (jamais l'UI).
  */
 @ApiTags('app-platform/api-rate-limit-policies')
-@Controller('v1/app-platform/api-rate-limit-policies')
+@Controller('app-platform/api-rate-limit-policies')
 @UseGuards(SessionGuard, OrganizationGuard, PermissionsGuard)
 export class ApiRateLimitPoliciesController {
   constructor(private readonly svc: ApiRateLimitPoliciesService) {}
@@ -55,7 +63,7 @@ export class ApiRateLimitPoliciesController {
   /** Détail par ID. */
   @Get(':id')
   @ApiOperation({ summary: 'Détail' })
-  async get(@Param('id') id: string) {
+  async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.svc.findById({} as never, id);
   }
 }

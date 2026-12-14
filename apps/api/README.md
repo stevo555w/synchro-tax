@@ -37,12 +37,17 @@ $ pnpm install
 # development
 $ pnpm run start
 
-# watch mode
+# development: restarts on source changes and unexpected process exits
 $ pnpm run start:dev
 
 # production mode
 $ pnpm run start:prod
 ```
+
+If the configured `API_PORT` is already occupied, the development supervisor
+reports the conflict and stops retrying until a watched file changes. Stop the
+existing listener yourself or choose another `API_PORT`; the supervisor does
+not terminate processes it does not own.
 
 ## Run tests
 
@@ -56,6 +61,110 @@ $ pnpm run test:e2e
 # test coverage
 $ pnpm run test:cov
 ```
+
+## Mailgun webhooks en local avec ngrok
+
+L'API reçoit les événements Mailgun sur `POST /v1/webhooks/email/mailgun`.
+Le contrôleur exige le corps HTTP brut, vérifie la signature HMAC-SHA256 de
+Mailgun avec `webhookSigningKey`, puis enregistre les événements sans doublons.
+Le bootstrap active déjà `rawBody: true`; aucun proxy ou route supplémentaire
+n'est nécessaire dans NestJS.
+
+### 1. Configurer ngrok et démarrer l'API
+
+Installer le SDK est déjà pris en charge par les dépendances de l'API.
+Définir localement `NGROK_AUTHTOKEN` dans `apps/api/.env` avec un authtoken
+ngrok valide. Ne jamais le committer. Le domaine réservé par défaut est
+`nonegocentric-german-unsocialising.ngrok-free.dev`; il peut être remplacé par
+`NGROK_DOMAIN`.
+
+Depuis la racine du dépôt, démarrer l'API :
+
+```bash
+pnpm --dir apps/api dev
+```
+
+Avec `NODE_ENV=development` et `NGROK_AUTHTOKEN` défini, le bootstrap démarre
+le tunnel via le SDK Node.js après que l'API écoute, puis ferme le tunnel à
+l'arrêt de Nest. Si ngrok refuse le tunnel (par exemple parce que le domaine
+réservé est déjà utilisé par un autre poste), l'API journalise un avertissement
+et reste disponible localement; seul l'accès public via ngrok est indisponible.
+Les autres commandes de démarrage de développement utilisent le même bootstrap;
+`start:prod` ne crée pas de tunnel. Sans token, l'API démarre normalement et
+journalise un avertissement. L'API écoute par défaut sur le port `3001`
+(`API_PORT` dans `apps/api/.env`).
+
+Vérifier que l'API répond localement :
+
+```bash
+curl -i http://localhost:3001/health/live
+```
+
+La réponse attendue est HTTP `200`. Vérifier ensuite le routage public :
+
+```bash
+curl -i https://nonegocentric-german-unsocialising.ngrok-free.dev/health/live
+```
+
+Pour utiliser un autre domaine, définir `NGROK_DOMAIN` dans `apps/api/.env`
+et mettre à jour l'URL dans le dashboard Mailgun. Si le SDK ne peut pas ouvrir
+le domaine, l'API locale continue de fonctionner, mais les webhooks Mailgun
+ne seront pas accessibles publiquement par ce tunnel.
+
+### 3. Enregistrer l'URL dans Mailgun
+
+Dans le dashboard Mailgun, ouvrir le domaine d'envoi concerné et sa section de
+configuration des webhooks. Enregistrer l'URL suivante comme destination des
+événements :
+
+```text
+https://nonegocentric-german-unsocialising.ngrok-free.dev/v1/webhooks/email/mailgun
+```
+
+Sélectionner les événements pris en charge par le normaliseur : `accepted`,
+`rejected`, `delivered`, `stored`, `failed`, `opened`, `clicked`,
+`unsubscribed` et `complained`. Utiliser le format Mailgun V3
+(`event-data` avec `signature`), pas le format webhook legacy.
+
+### 4. Configurer la connexion Mailgun dans GUC
+
+La connexion Mailgun confirmée dans `integration_connections` doit référencer
+un secret enregistré dans Supabase Vault. Le contenu JSON résolu depuis Vault
+doit avoir cette forme :
+
+```json
+{
+  "apiKey": "MAILGUN_API_KEY",
+  "domain": "sandboxxxxxxxxx.mailgun.org",
+  "defaultFrom": {
+    "email": "postmaster@sandboxxxxxxxxx.mailgun.org",
+    "name": "GUC"
+  },
+  "webhookSigningKey": "MAILGUN_WEBHOOK_SIGNING_KEY"
+}
+```
+
+`apiKey` sert à envoyer les emails; `webhookSigningKey` est le secret de
+signature affiché par Mailgun et sert uniquement à authentifier les callbacks.
+Ce ne sont pas la même clé. `defaultFrom` est facultatif. Pour un domaine
+européen, la connexion Mailgun doit aussi utiliser la base URL régionale
+appropriée. Ne jamais placer ces valeurs en clair dans `secret_reference` :
+cette colonne doit contenir la référence opaque `vault://...` du secret Vault.
+
+### 5. Vérifier la réception
+
+Envoyer un email de test via la connexion Mailgun, puis consulter le terminal
+de l'API. Une réception valide retourne HTTP `202` et journalise le nombre
+d'événements persistés. Les erreurs `401 email.webhook.signature_invalid`
+indiquent généralement une mauvaise clé de signature; `503
+email.webhook.no_connection` ou `email.webhook.verification_disabled`
+indiquent une connexion absente/non confirmée ou une clé de signature absente.
+
+`API_PUBLIC_URL` ne démarre pas le tunnel et n'est pas utilisée pour vérifier
+la signature entrante : l'URL enregistrée dans Mailgun est l'adresse ngrok
+ci-dessus. Si `API_PUBLIC_URL` est temporairement réglée sur ngrok pour
+générer des liens externes, mettre aussi à jour les URI de callback OAuth
+locales qui en dépendent, puis rétablir sa valeur après le test.
 
 ## Deployment
 

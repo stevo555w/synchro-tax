@@ -1,33 +1,24 @@
-/**
- * Rôle : Page liste de `journal_entries`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
- *
- * Dépend de :
- *   - apps/web/features/ledger/journal-entries/columns.tsx
- *   - apps/web/features/ledger/journal-entries/api.ts
- *
- * Ressources DB touchées : journal_entries
- *
- * À implémenter :
- *   - export default async function JournalEntriesListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0017_treasury_ledger
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
-  searchParams,
+import { DemoJournalEntriesPage } from '@/components/accounting/demo-journal-entries-page';
+import { DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
+export default async function JournalEntriesPage({
+  params,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ organizationId: string }>;
 }) {
-  await searchParams;
+  const { organizationId } = await params;
+
+  if (organizationId === DEMO_ORGANIZATION_ID) {
+    return <DemoJournalEntriesPage organizationId={organizationId} />;
+  }
+
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">journal-entries</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+    <main className="mx-auto max-w-3xl space-y-3 p-6 md:p-8">
+      <p className="text-primary text-sm font-medium">COMPTABILITÉ GÉNÉRALE</p>
+      <h1 className="text-2xl font-semibold">Journal des écritures</h1>
+      <p className="text-muted-foreground text-sm">
+        Les écritures réelles seront chargées depuis le service comptable.
+      </p>
     </main>
   );
 }

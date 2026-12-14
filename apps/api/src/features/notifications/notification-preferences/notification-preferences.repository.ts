@@ -31,11 +31,11 @@ import type { TenantContext } from '../../../database/tenant-context';
 
 /** Row typé de la table notification_preferences. */
 export interface NotificationPreferencesRow {
-  id: string;
-  organization_id: string;
-  created_at: string;
+  user_id: string;
+  event_type: string;
+  channel: string;
+  is_enabled: boolean;
   updated_at: string;
-  row_version: number;
   // TODO: colonnes métier
 }
 
@@ -67,8 +67,10 @@ export class NotificationPreferencesRepository extends SqlRepository {
   ): Promise<NotificationPreferencesRow | null> {
     return this.queryOne<NotificationPreferencesRow>(
       ctx,
-      'SELECT * FROM notification_preferences WHERE id = $1',
-      [id],
+      `SELECT user_id, event_type, channel, is_enabled, updated_at
+       FROM notification_preferences
+       WHERE user_id = $1 AND (event_type || ':' || channel) = $2`,
+      [ctx.userId, id],
     );
   }
 
@@ -84,9 +86,31 @@ export class NotificationPreferencesRepository extends SqlRepository {
   ): Promise<NotificationPreferencesRow[]> {
     return this.query<NotificationPreferencesRow>(
       ctx,
-      'SELECT * FROM notification_preferences ORDER BY created_at DESC, id DESC LIMIT $1',
-      [Math.min(Math.max(limit, 1), 200)],
+      `SELECT user_id, event_type, channel, is_enabled, updated_at
+       FROM notification_preferences WHERE user_id = $1
+       ORDER BY event_type ASC, channel ASC LIMIT $2`,
+      [ctx.userId, Math.min(Math.max(limit, 1), 200)],
     );
+  }
+
+  async setEnabled(
+    ctx: TenantContext,
+    eventType: string,
+    channel: 'in_app' | 'email' | 'sms' | 'push',
+    isEnabled: boolean,
+  ): Promise<NotificationPreferencesRow> {
+    return this.queryOne<NotificationPreferencesRow>(
+      ctx,
+      `INSERT INTO notification_preferences (user_id, event_type, channel, is_enabled)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (user_id, event_type, channel)
+       DO UPDATE SET is_enabled = EXCLUDED.is_enabled, updated_at = now()
+       RETURNING user_id, event_type, channel, is_enabled, updated_at`,
+      [ctx.userId, eventType, channel, isEnabled],
+    ).then((row) => {
+      if (!row) throw new Error('Preference upsert returned no row');
+      return row;
+    });
   }
 
   // TODO: create/update/delete selon caps de la feature

@@ -18,10 +18,24 @@
  *
  * Migrations d'origine : 0018_commerce_payroll
  */
-// api — squelette de module TS.
-// Voir le rôle ci-dessus pour les fonctions à implémenter.
+import { http } from '@/lib/api/client';
 
-/** Stub : à remplacer par l'implémentation réelle. */
-export function notImplemented(): never {
-  throw new Error('Not implemented: api');
-}
+export type EmployeeRecord = {
+  id: string;
+  organization_id: string;
+  employee_number: string;
+  full_name: string;
+  position_title: string | null;
+  hire_date: string;
+  end_date: string | null;
+  created_at: string;
+};
+
+export const employeesApi = {
+  list: (organizationId: string, limit = 50) =>
+    http.get<EmployeeRecord[]>(`/v1/organizations/${organizationId}/payroll/employees`, {
+      query: { limit },
+    }),
+  get: (organizationId: string, id: string) =>
+    http.get<EmployeeRecord>(`/v1/organizations/${organizationId}/payroll/employees/${id}`),
+};

@@ -1,33 +1,28 @@
-/**
- * Rôle : Page liste de `document_links`. Affiche ResourceTable avec colonnes traduites, filtres, pagination curseur, états chargement/vide/erreur/accès refusé. Bouton 'Créer' si permission accordée.
- *
- * Dépend de :
- *   - apps/web/features/documents/document-links/columns.tsx
- *   - apps/web/features/documents/document-links/api.ts
- *
- * Ressources DB touchées : document_links
- *
- * À implémenter :
- *   - export default async function DocumentLinksListPage({ params, searchParams })
- *
- * À respecter :
- *   - Server Component — passe par features/{fk}/{k}/api.ts.
- *   - Toute vérification d'autorisation réelle est côté serveur.
- *   - PermissionGate côté client = UX uniquement, pas sécurité.
- *
- * Migrations d'origine : 0008_payments_links
- */
-/** Page liste — squelette à compléter avec DataTable + filtres + pagination. */
-export default async function ListPage({
+import { DemoDocumentLinksPage } from '@/components/documents/demo-document-links';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
+export default async function DocumentLinksPage({
+  params,
   searchParams,
 }: {
-  searchParams: Promise<{ limit?: string; cursor?: string }>;
+  params: Promise<{ organizationId: string }>;
+  searchParams: Promise<{ q?: string | string[]; target?: string | string[] }>;
 }) {
-  await searchParams;
+  const [{ organizationId }, query] = await Promise.all([params, searchParams]);
+
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    return <DemoDocumentLinksPage organizationId={organizationId} query={query} />;
+  }
+
   return (
-    <main className="mx-auto max-w-6xl p-8">
-      <h1 className="text-2xl font-semibold">document-links</h1>
-      <p className="text-muted-foreground text-sm">Liste à implémenter.</p>
+    <main className="mx-auto w-full max-w-5xl px-4 py-10 md:px-6">
+      <section className="border-border bg-card text-card-foreground rounded-2xl border p-6 shadow-sm md:p-8">
+        <p className="text-primary text-sm font-medium">DOCUMENTS ET DOSSIERS</p>
+        <h1 className="mt-2 text-2xl font-semibold tracking-tight">Rattachements</h1>
+        <p className="text-muted-foreground mt-2 max-w-2xl text-sm leading-6">
+          Les liens entre documents et dossiers apparaîtront ici lorsque le service sera connecté.
+        </p>
+      </section>
     </main>
   );
 }

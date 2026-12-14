@@ -11,9 +11,9 @@
  *
  * À respecter :
  *   - UUID v7 (trié par temps) — compatible OpenTelemetry.
- *   - Si un `X-Correlation-Id` est fourni par le client, il est préservé
- *     tel quel (pas de re-génération, pour ne pas casser le tracing
- *     distribué).
+ *   - Si un `X-Correlation-Id` UUID est fourni par le client, il est
+ *     préservé tel quel. Une valeur mal formée est remplacée par un UUID
+ *     v7 généré, compatible avec la colonne d'audit.
  *   - Le header est posé sur la réponse AVANT que les interceptors
  *     suivants ne s'exécutent, pour que les erreurs précoces (filtre)
  *     l'aient aussi.

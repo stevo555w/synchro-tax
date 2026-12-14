@@ -8,17 +8,22 @@
  *
  * À respecter :
  *   - Aucun état propre : ne fait que déléguer au client injecté.
- *   - `onModuleDestroy()` ferme proprement la connexion sur SIGTERM.
+ *   - `onApplicationShutdown()` ferme Redis après l'arrêt du serveur HTTP.
  *   - `ping()` catch toutes les erreurs → `false`, jamais d'exception :
  *     utilisé par `/health/ready` qui doit répondre 503 et non planter.
  *   - Ne JAMAIS logger les URLs Redis (peuvent contenir `:password@`).
  */
 
-import { Inject, Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnApplicationShutdown,
+} from '@nestjs/common';
 import { REDIS_CLIENT, type GucRedisClient } from './redis.client';
 
 @Injectable()
-export class RedisService implements OnModuleDestroy {
+export class RedisService implements OnApplicationShutdown {
   private readonly logger = new Logger(RedisService.name);
 
   constructor(@Inject(REDIS_CLIENT) private readonly redis: GucRedisClient) {
@@ -30,7 +35,7 @@ export class RedisService implements OnModuleDestroy {
    * (BullMQ `connection`, token bucket rate-limit, cache).
    *
    * ⚠️ Ne pas `quit()` ce client depuis un consommateur : la fermeture
-   * est gérée par `onModuleDestroy()`.
+   * est gérée par `onApplicationShutdown()`.
    */
   getClient(): GucRedisClient {
     return this.redis;
@@ -52,9 +57,10 @@ export class RedisService implements OnModuleDestroy {
   }
 
   /**
-   * Ferme la connexion Redis à l'arrêt du module (`app.enableShutdownHooks()`).
+   * Ferme Redis après la fermeture du serveur HTTP pour ne pas couper
+   * les requêtes en cours pendant l'arrêt.
    */
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     try {
       await this.redis.quit();
     } catch {

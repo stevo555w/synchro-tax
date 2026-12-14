@@ -82,7 +82,7 @@ export class AuditInterceptor implements NestInterceptor {
     }
 
     const startedAt = Date.now();
-    const action = this.deriveAction(req);
+    const action = deriveAuditAction(req);
 
     return next.handle().pipe(
       tap(() => {
@@ -98,29 +98,6 @@ export class AuditInterceptor implements NestInterceptor {
   // ══════════════════════════════════════════════════════════════════════════
   // INTERNES
   // ══════════════════════════════════════════════════════════════════════════
-
-  /**
-   * Dérive l'action d'audit depuis la méthode HTTP et le path.
-   *
-   * Convention `<domain>.<verb>` (contrainte `audit_events_action_check`).
-   *
-   * @example
-   * POST   /v1/organizations/:id/invoices    → 'invoices.create'
-   * PATCH  /v1/organizations/:id/invoices/:x → 'invoices.update'
-   * DELETE /v1/organizations/:id/invoices/:x → 'invoices.delete'
-   */
-  private deriveAction(req: Request): string {
-    const segments = req.path.split('/').filter(Boolean);
-    // Retire le préfixe : ['v1', 'organizations', ':id', 'invoices', ...]
-    const feature = segments[3] ?? 'root';
-    const methodMap: Record<string, string> = {
-      POST: 'create',
-      PATCH: 'update',
-      PUT: 'update',
-      DELETE: 'delete',
-    };
-    return `${feature}.${methodMap[req.method] ?? 'mutate'}`;
-  }
 
   /**
    * Insère la ligne `audit_events` (best-effort).
@@ -186,4 +163,30 @@ export class AuditInterceptor implements NestInterceptor {
       );
     }
   }
+}
+
+/**
+ * Dérive l'action d'audit depuis la méthode HTTP et le path.
+ *
+ * Les routes d'accès utilisent `/v1/access/<resource>` sans segment
+ * d'organisation; les autres routes conservent la convention existante.
+ */
+export function deriveAuditAction(
+  req: Pick<Request, 'method' | 'path'>,
+): string {
+  const segments = req.path.split('/').filter(Boolean);
+  const feature =
+    segments[1] === 'access'
+      ? (segments[2] ?? 'root')
+      : (segments[3] ?? 'root');
+  const methodMap: Record<string, string> = {
+    POST: 'create',
+    PATCH: 'update',
+    PUT: 'update',
+    DELETE: 'delete',
+  };
+  const action = methodMap[req.method] ?? 'mutate';
+  return segments[1] === 'platform'
+    ? `platform.${segments[2] ?? 'root'}.${action}`
+    : `${feature}.${action}`;
 }

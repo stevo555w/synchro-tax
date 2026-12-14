@@ -16,20 +16,30 @@
  *
  * Migrations d'origine : 0017_treasury_ledger
  */
-/**
- * Page détail — squelette.
- * À compléter avec les sections réelles + audit timeline.
- */
+import { notFound } from 'next/navigation';
+
+import { DemoFinancialAccountDetail } from '@/components/treasury/demo-treasury';
+import { demoFinancialAccounts } from '@/features/treasury/demo-data';
+import { isDemoDataEnabled, DEMO_ORGANIZATION_ID } from '@/lib/demo/demo-mode';
+
 export default async function DetailPage({
   params,
 }: {
   params: Promise<{ locale: string; organizationId?: string; id: string }>;
 }) {
-  const { id } = await params;
+  const { id, organizationId } = await params;
+  if (isDemoDataEnabled() && organizationId === DEMO_ORGANIZATION_ID) {
+    const account = demoFinancialAccounts.find((item) => item.id === id);
+    if (!account) notFound();
+    return <DemoFinancialAccountDetail account={account} organizationId={organizationId} />;
+  }
+
   return (
     <main className="mx-auto max-w-4xl p-8">
-      <h1 className="text-2xl font-semibold">Détail</h1>
-      <p className="text-muted-foreground text-sm">ID : {id} — À implémenter.</p>
+      <h1 className="text-2xl font-semibold">Détail du compte financier</h1>
+      <p className="text-muted-foreground text-sm">
+        Le compte réel sera chargé depuis le service de trésorerie.
+      </p>
     </main>
   );
 }

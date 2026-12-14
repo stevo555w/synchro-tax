@@ -1,90 +1,56 @@
-/**
- * Rôle : Dépôt SQL de la table `declaration_events` (feature declarations). Seul point d'accès à la table depuis l'API. Toutes les requêtes passent par TenantContextRunner pour que la RLS isole les données entre organisations. Colonnes protégées en écriture : id, organization_id, created_at, created_by, row_version. Retourne des rows typés (jamais de SELECT * non filtré).
- *
- * Dépend de :
- *   - apps/api/src/database/sql-repository.ts
- *   - apps/api/src/database/tenant-context.ts
- *
- * Ressources DB touchées : declaration_events
- *
- * À implémenter :
- *   - findById(ctx: TenantContext, id: string): Promise<DeclarationEventsRow | null>
- *   - list(ctx: TenantContext, limit = 50, cursor?: string): Promise<{rows: DeclarationEventsRow[], nextCursor: string | null}>
- *   - create(ctx: TenantContext, dto: CreateDeclarationEventsDto): Promise<DeclarationEventsRow>
- *   - update(ctx: TenantContext, id: string, dto: UpdateDeclarationEventsDto, rowVersion: number): Promise<DeclarationEventsRow>
- *   - delete(ctx: TenantContext, id: string): Promise<void>
- *
- * À respecter :
- *   - SELECT/INSERT/UPDATE/DELETE toujours paramétrés ($1, $2) — jamais d'interpolation.
- *   - Verrou optimiste : UPDATE ... WHERE id = $1 AND row_version = $2, échec → 409.
- *   - RLS appliquée par la base — set_config('app.organization_ids') fait par TenantContextRunner.
- *   - Pagination par curseur (clé composite created_at DESC, id) — pas OFFSET.
- *   - Mappe les codes SQLSTATE via pgErrorToHttp() — jamais de message PG brut remonté.
- *
- * Migrations d'origine : 0007_tax_declarations
- */
 import { Injectable } from '@nestjs/common';
-
 import { SqlRepository } from '../../../database/sql-repository';
 import { TenantContextRunner } from '../../../database/tenant-context';
 import type { TenantContext } from '../../../database/tenant-context';
 
-/** Row typé de la table declaration_events. */
 export interface DeclarationEventsRow {
   id: string;
+  declaration_case_id: string;
   organization_id: string;
-  created_at: string;
-  updated_at: string;
-  row_version: number;
-  // TODO: colonnes métier
+  event_type: string;
+  from_status: string | null;
+  to_status: string | null;
+  actor_user_id: string | null;
+  actor_system: string | null;
+  external_reference: string | null;
+  request_summary: Record<string, unknown> | null;
+  response_summary: Record<string, unknown> | null;
+  note: string | null;
+  idempotency_key: string | null;
+  occurred_at: string;
 }
 
-/**
- * Dépôt SQL de la table `declaration_events`.
- * Les requêtes utilisent les helpers de SqlRepository et son runner RLS.
- */
 @Injectable()
 export class DeclarationEventsRepository extends SqlRepository {
-  /**
-   * Injecte le runner transactionnel partagé par le module base de données.
-   *
-   * @param runner Exécuteur utilisant le pool PostgreSQL Nest partagé
-   */
   constructor(runner: TenantContextRunner) {
     super(runner);
   }
 
-  /**
-   * Cherche une ligne par identifiant.
-   *
-   * @param ctx Contexte tenant (RLS)
-   * @param id UUID de la ligne
-   * @returns La ligne trouvée, ou null
-   */
-  async findById(
-    ctx: TenantContext,
-    id: string,
-  ): Promise<DeclarationEventsRow | null> {
+  findById(ctx: TenantContext, organizationId: string, id: string) {
     return this.queryOne<DeclarationEventsRow>(
       ctx,
-      'SELECT * FROM declaration_events WHERE id = $1',
-      [id],
+      'SELECT * FROM declaration_events WHERE organization_id = $1 AND id = $2',
+      [organizationId, id],
     );
   }
 
-  /**
-   * Liste paginée.
-   *
-   * @param ctx Contexte tenant
-   * @param limit Nombre max (défaut 50, max 200)
-   */
-  async list(ctx: TenantContext, limit = 50): Promise<DeclarationEventsRow[]> {
+  list(
+    ctx: TenantContext,
+    organizationId: string,
+    caseId?: string,
+    limit = 50,
+  ) {
+    const params: unknown[] = [organizationId];
+    let filter = 'organization_id = $1';
+    if (caseId) {
+      params.push(caseId);
+      filter += ` AND declaration_case_id = $${params.length}`;
+    }
+    params.push(Math.min(Math.max(limit, 1), 200));
     return this.query<DeclarationEventsRow>(
       ctx,
-      'SELECT * FROM declaration_events ORDER BY created_at DESC, id DESC LIMIT $1',
-      [Math.min(Math.max(limit, 1), 200)],
+      `SELECT * FROM declaration_events WHERE ${filter} ORDER BY occurred_at DESC, id DESC LIMIT $${params.length}`,
+      params,
     );
   }
-
-  // TODO: create/update/delete selon caps de la feature
 }

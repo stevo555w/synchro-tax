@@ -18,12 +18,13 @@
  *     `/health/ready` reflète l'état réel dès la 1ère requête.
  */
 
-import { Global, Module } from '@nestjs/common';
+import { Global, Logger, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 
 import type { AppConfiguration } from '../../config/configuration';
 import { REDIS_CLIENT, type GucRedisClient } from './redis.client';
+import { RedisCacheService } from './redis-cache.service';
 import { RedisService } from './redis.service';
 
 @Global()
@@ -37,7 +38,9 @@ import { RedisService } from './redis.service';
         config: ConfigService<AppConfiguration, true>,
       ): GucRedisClient => {
         const url = config.get('redis.url', { infer: true });
-        return new Redis(url, {
+        const logger = new Logger('RedisModule');
+        let unavailableWarningLogged = false;
+        const client = new Redis(url, {
           // Indispensable pour BullMQ (BLOCK sur les queues).
           maxRetriesPerRequest: null,
           // Vérifie que la connexion est prête avant de la mettre à dispo.
@@ -47,10 +50,28 @@ import { RedisService } from './redis.service';
           // Reconnexion automatique avec backoff intégré à ioredis.
           retryStrategy: (times) => Math.min(times * 200, 2_000),
         });
+
+        // ioredis emits `error` on every failed reconnect. Handle it here
+        // and log only the transition into an outage, so a missing local
+        // Redis instance does not flood the API console with identical
+        // ECONNREFUSED stack traces. Health checks still report Redis down.
+        client.on('error', () => {
+          if (unavailableWarningLogged) return;
+          unavailableWarningLogged = true;
+          logger.warn('Redis indisponible; reconnexion automatique en cours.');
+        });
+        client.on('ready', () => {
+          if (!unavailableWarningLogged) return;
+          unavailableWarningLogged = false;
+          logger.log('Connexion Redis rétablie.');
+        });
+
+        return client;
       },
     },
     RedisService,
+    RedisCacheService,
   ],
-  exports: [REDIS_CLIENT, RedisService],
+  exports: [REDIS_CLIENT, RedisService, RedisCacheService],
 })
 export class RedisModule {}
