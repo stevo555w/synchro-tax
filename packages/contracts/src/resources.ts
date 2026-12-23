@@ -373,7 +373,7 @@ export type PasswordResetRequest = S['PasswordResetRequest'];
  * - `nextStep` (obligatoire) : Étape suivante: `verify_contact` pour vérifier d’abord le contact, ou `reset_password` pour saisir directement le code de réinitialisation.; type: string; values: verify_contact, reset_password
  * - `linkWatchId` (obligatoire) : UUID opaque valable 10 minutes; permet uniquement de vérifier si le lien associé a été utilisé.; format: uuid; type: string
  * - `challengeExpiresAt` (obligatoire) : ISO 8601 — échéance indicative du code. La valeur est toujours présente pour préserver une réponse uniforme; le backend reste l’autorité pour valider le challenge.; format: date-time; type: string
- * - `resendAvailableAt` (obligatoire) : ISO 8601 — prochaine date indicative de renvoi (60 s après la demande), retournée dans tous les cas pour préserver l’anti-énumération.; format: date-time; type: string
+ * - `resendAvailableAt` (obligatoire) : ISO 8601 — date indicative du prochain renvoi. Les codes password_reset et les demandes non éligibles autorisent un renvoi immédiat; les challenges signup conservent leur cooldown.; format: date-time; type: string
  */
 export type PasswordResetRequestResponse = S['PasswordResetRequestResponse'];
 /**
@@ -385,7 +385,7 @@ export type PasswordResetResendRequest = S['PasswordResetResendRequest'];
 /**
  * Propriétés :
  * - `ok` (obligatoire) : Toujours `true` (une erreur est levée sinon).; type: boolean; values: true
- * - `resendAvailableAt` (obligatoire) : ISO 8601 — timestamp de fin du cooldown (`AUTH_RESEND_COOLDOWN_SECONDS` = 60 s). Le frontend pilote le countdown du bouton « Renvoyer » avec cette valeur.; format: date-time; type: string
+ * - `resendAvailableAt` (obligatoire) : ISO 8601 — timestamp de disponibilité du renvoi. Pour password_reset, le renvoi est immédiat; les limites par contact sont appliquées séparément.; format: date-time; type: string
  * - `challengeExpiresAt` (obligatoire) : ISO 8601 — échéance indicative du code OTP. Le backend vérifie l’expiration réelle du challenge.; format: date-time; type: string
  */
 export type PasswordResetResendResponse = S['PasswordResetResendResponse'];
@@ -6535,7 +6535,7 @@ export type AuthControllerPasswordResetRequestEndpointResponse =
  *
  * Renvoyer un code de reset de mot de passe
  *
- * Étape 1bis du flow password-reset. Redemande un nouveau code OTP pour vérifier un compte en attente ou réinitialiser le mot de passe d’un compte actif. **Anti-énumération stricte** : 200 même si le compte est inconnu ou qu’aucun challenge actif n’existe. Le cooldown de 60 s est silencieux. Ancien challenge invalidé — seul le nouveau code est valide.
+ * Étape 1bis du flow password-reset. Redemande un nouveau code OTP pour vérifier un compte en attente ou réinitialiser le mot de passe d’un compte actif. **Anti-énumération stricte** : 200 même si le compte est inconnu ou qu’aucun challenge actif n’existe. Pour un reset actif, chaque demande éligible met un nouveau code en file sans invalider les codes récents; un compte en attente garde le cooldown signup.
  */
 export type AuthControllerPasswordResetResendEndpointBody = NonNullable<
   O['AuthController_passwordResetResendEndpoint']['requestBody']
@@ -6545,9 +6545,9 @@ export type AuthControllerPasswordResetResendEndpointBody = NonNullable<
  *
  * Renvoyer un code de reset de mot de passe
  *
- * Étape 1bis du flow password-reset. Redemande un nouveau code OTP pour vérifier un compte en attente ou réinitialiser le mot de passe d’un compte actif. **Anti-énumération stricte** : 200 même si le compte est inconnu ou qu’aucun challenge actif n’existe. Le cooldown de 60 s est silencieux. Ancien challenge invalidé — seul le nouveau code est valide.
+ * Étape 1bis du flow password-reset. Redemande un nouveau code OTP pour vérifier un compte en attente ou réinitialiser le mot de passe d’un compte actif. **Anti-énumération stricte** : 200 même si le compte est inconnu ou qu’aucun challenge actif n’existe. Pour un reset actif, chaque demande éligible met un nouveau code en file sans invalider les codes récents; un compte en attente garde le cooldown signup.
  *
- * Réponse uniforme avec les échéances indicatives du code et du cooldown. Une demande de livraison est enregistrée uniquement si le compte est éligible et le cooldown écoulé. `resendAvailableAt` (ISO 8601) pilote le countdown du bouton « Renvoyer ».
+ * Réponse uniforme avec les échéances indicatives du code et du prochain renvoi. Une demande de livraison est enregistrée pour chaque demande de reset éligible; le parcours signup conserve son cooldown. `resendAvailableAt` (ISO 8601) pilote le countdown du bouton « Renvoyer ».
  */
 export type AuthControllerPasswordResetResendEndpointResponse =
   O['AuthController_passwordResetResendEndpoint']['responses']['200']['content']['application/json'];
